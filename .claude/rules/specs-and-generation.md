@@ -59,6 +59,14 @@ paths:
 - `domains/operator-experience/` is hand-written: never delete `domains/` wholesale.
 - Registering a context = an entry in `catalog.contexts.mjs` (subdomain + the topics it PUBLISHES);
   `catalog.markdown.mjs` writes domain/service/message bodies from it.
+- ONE service per bounded context (id = context id) carrying both contracts: `specifications` lists the
+  asyncapi entry and every OpenAPI file. generator-openapi still writes a transient `<ctx>-api` service
+  (sharing one id with generator-asyncapi merges badly: versions differ, REST message versions move), and
+  `postgenerate` (`scripts/merge-context-services.mjs`, idempotent) folds it into `<ctx>`: receives/sends,
+  badges, owners, the REST pages (`queries/`), the `## REST API` body section, the domain's services list.
+  REST message ids keep `<ctx>-api-<operationId>`. A `<ctx>-api` dir left in `domains/` after generate means
+  the merge step did not run. Old `/…/services/<ctx>-api[/<ver>]/…` URLs are 301s from
+  `nginx.legacy-service-ids.map` (the merge step appends keys, never rewrites them).
 
 ## Orphan events (`npm run check:events`)
 

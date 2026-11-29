@@ -1,6 +1,6 @@
 ---
 id: linehaul-transportation
-name: Linehaul Transportation (events)
+name: Linehaul Transportation
 version: 1.0.0
 summary: >-
   Runs the middle mile: turns lanes into scheduled departures (including a
@@ -18,6 +18,15 @@ badges:
     textColor: blue
     backgroundColor: blue
   - content: consumed
+    textColor: blue
+    backgroundColor: blue
+  - content: Lane schedules
+    textColor: blue
+    backgroundColor: blue
+  - content: Departures
+    textColor: blue
+    backgroundColor: blue
+  - content: Loads
     textColor: blue
     backgroundColor: blue
 sends:
@@ -137,9 +146,36 @@ receives:
     from:
       - id: shippingAndTrackingEvents
         version: 1.0.0
+  - id: linehaul-transportation-api-defineLaneSchedule
+    version: 0.1.0
+  - id: linehaul-transportation-api-retireLaneSchedule
+    version: 0.1.0
+  - id: linehaul-transportation-api-listDepartures
+    version: 0.1.0
+  - id: linehaul-transportation-api-getDeparture
+    version: 0.1.0
+  - id: linehaul-transportation-api-cancelDeparture
+    version: 0.1.0
+  - id: linehaul-transportation-api-changeDepartureCapacity
+    version: 0.1.0
+  - id: linehaul-transportation-api-openLoad
+    version: 0.1.0
+  - id: linehaul-transportation-api-addPackageToLoad
+    version: 0.1.0
+  - id: linehaul-transportation-api-closeLoad
+    version: 0.1.0
+  - id: linehaul-transportation-api-dispatchLoad
+    version: 0.1.0
+  - id: linehaul-transportation-api-receiveLoad
+    version: 0.1.0
 schemaPath: asyncapi.yaml
 specifications:
-  asyncapiPath: asyncapi.yaml
+  - type: asyncapi
+    path: asyncapi.yaml
+    name: Linehaul Transportation Events
+  - type: openapi
+    path: openapi.yaml
+    name: Linehaul Transportation API
 owners:
   - claudioed
 ---
@@ -157,13 +193,13 @@ Runs the middle mile: turns lanes into scheduled departures (including a pickup 
 | CloudEvents type prefix | `com.retailnetwork.logistics.linehaul-transportation.` |
 | Event source | `/retailnetwork/linehaul-transportation` |
 | Repository | [IQVO/linehaul-transportation](https://github.com/IQVO/linehaul-transportation) |
-| REST API | [linehaul-transportation-api](/docs/services/linehaul-transportation-api) |
+| REST API | `openapi.yaml` (see [REST API](#rest-api)) |
 
 Every message is a CloudEvents 1.0 structured-mode JSON document (`application/cloudevents+json`).
 `<ctx>.events` topics carry the integration contract; `<ctx>.analytics` topics carry projector input for the
 context's own reports and are never consumed by another context.
 
-## Contract
+## Event contract
 
 
 Event catalog for the **linehaul-transportation** bounded context of the retail network (logistics tier): the middle mile. It turns lane schedules and the declared cutoffs of vendor nodes into scheduled departures, keeps each departure's remaining capacity, builds loads of packages onto departures and reports when loads depart and arrive (ADR 0001, ADR 0002).
@@ -175,6 +211,14 @@ Event catalog for the **linehaul-transportation** bounded context of the retail 
 **Envelope (mandatory).** CloudEvents 1.0, structured content mode, Kafka header `content-type: application/cloudevents+json; charset=UTF-8`. `specversion`, `id`, `source` (`/retailnetwork/linehaul-transportation`), `type`, `subject` (the aggregate root id), `time`, `datacontenttype` (`application/json`) and `dataschema` (`urn:retailnetwork:linehaul-transportation:<events|analytics>:<EventName>:v1`) are all required. Kafka key = the subject, so one aggregate's events stay ordered on one partition. Type = `com.retailnetwork.logistics.linehaul-transportation.<entity>.<EventName>` with entity `departure` or `load`. A breaking payload change is a new `.v2` type, never a mutation.
 
 **Conventions.** `data` is camelCase; instants are RFC 3339 UTC; ids are strings; optional fields are omitted when absent (never null); arrays are always present.
+
+## REST API
+The context's synchronous surface: the OLTP REST API (`openapi.yaml`) and, where the context has one, the
+separate read-only reports API (`openapi-reports.yaml`) served by its `*-reports` binary from an isolated
+analytical database. Endpoints are unauthenticated fleet-wide. Every operation is one of this service's queries,
+id'd `<context>-api-<operationId>`.
+
+REST contract of the linehaul-transportation bounded context of the retail network, derived from retail-network-docs apis/linehaul-transportation/openapi.yaml and model/model.yaml (contexts[linehaul-transportation].rest), adjusted by the Model Gap Register decisions G3, G9, G14, G15, G28 and G29 and by the cross-context decisions E3, E13, E14 and E16 (ADR 0002). The service runs the middle mile: it turns lane schedules and the declared cutoffs of vendor nodes into scheduled departures, keeps each departure's remaining capacity, builds loads of packages onto departures and reports when loads depart and arrive. The planner calls the lane-schedule routes, the departure cancel and change-capacity routes; sort-centre and station operators call the load routes; any context may call the departure reads. Domain events are published on Kafka (apis/asyncapi.yaml), never over REST. No authentication, consistent with the fleet. Errors are RFC 9457 problem details; the shared problem types are not-found (404), illegal-transition (409), concurrent-update (409) and validation-failed (422), plus one type per model Err name. Every state-changing POST takes a required Idempotency-Key.
 
 ## Architecture diagram
 <NodeGraph />

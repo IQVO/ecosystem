@@ -1,6 +1,6 @@
 ---
 id: last-mile-delivery
-name: Last Mile Delivery (events)
+name: Last Mile Delivery
 version: 1.0.0
 summary: >-
   Runs each delivery station: publishes delivery waves (induct cutoff, delivery
@@ -17,6 +17,18 @@ badges:
     textColor: blue
     backgroundColor: blue
   - content: packageattempthistory
+    textColor: blue
+    backgroundColor: blue
+  - content: Waves
+    textColor: blue
+    backgroundColor: blue
+  - content: Routes
+    textColor: blue
+    backgroundColor: blue
+  - content: Partners
+    textColor: blue
+    backgroundColor: blue
+  - content: reports
     textColor: blue
     backgroundColor: blue
 sends:
@@ -151,9 +163,62 @@ receives:
     from:
       - id: lastMileEvents
         version: 1.0.0
+  - id: last-mile-delivery-api-scheduleWave
+    version: 0.1.0
+  - id: last-mile-delivery-api-listWaves
+    version: 0.1.0
+  - id: last-mile-delivery-api-getWaveStops
+    version: 0.1.0
+  - id: last-mile-delivery-api-closeInduction
+    version: 0.1.0
+  - id: last-mile-delivery-api-dispatchWave
+    version: 0.1.0
+  - id: last-mile-delivery-api-cancelWave
+    version: 0.1.0
+  - id: last-mile-delivery-api-declareWaveCost
+    version: 0.1.0
+  - id: last-mile-delivery-api-declareWaveEmission
+    version: 0.1.0
+  - id: last-mile-delivery-api-planRoute
+    version: 0.1.0
+  - id: last-mile-delivery-api-getRoute
+    version: 0.1.0
+  - id: last-mile-delivery-api-startRoute
+    version: 0.1.0
+  - id: last-mile-delivery-api-recordAttempt
+    version: 0.1.0
+  - id: last-mile-delivery-api-contractPartner
+    version: 0.1.0
+  - id: last-mile-delivery-api-deactivatePartner
+    version: 0.1.0
+  - id: last-mile-delivery-api-last-mile-delivery-api_SERVERS_reports_route-efficiency
+    version: 0.1.0
+  - id: last-mile-delivery-api-getRouteEfficiencyReport
+    version: 0.1.0
+  - id: last-mile-delivery-api-last-mile-delivery-api_SERVERS_reports_attempt-outcomes
+    version: 0.1.0
+  - id: last-mile-delivery-api-getAttemptOutcomesReport
+    version: 0.1.0
+  - id: last-mile-delivery-api-last-mile-delivery-api_SERVERS_reports_eta-window
+    version: 0.1.0
+  - id: last-mile-delivery-api-getEtaWindowReport
+    version: 0.1.0
+  - id: last-mile-delivery-api-last-mile-delivery-api_SERVERS_reports_wave-utilisation
+    version: 0.1.0
+  - id: last-mile-delivery-api-getWaveUtilisationReport
+    version: 0.1.0
+  - id: last-mile-delivery-api-last-mile-delivery-api_SERVERS_reports_freshness
+    version: 0.1.0
+  - id: last-mile-delivery-api-getReportFreshness
+    version: 0.1.0
 schemaPath: asyncapi.yaml
 specifications:
-  asyncapiPath: asyncapi.yaml
+  - type: asyncapi
+    path: asyncapi.yaml
+    name: Last Mile Delivery Events
+  - type: openapi
+    path: openapi.yaml
+    name: Last-Mile Delivery API
 owners:
   - claudioed
 ---
@@ -171,13 +236,13 @@ Runs each delivery station: publishes delivery waves (induct cutoff, delivery wi
 | CloudEvents type prefix | `com.retailnetwork.logistics.last-mile-delivery.` |
 | Event source | `/retailnetwork/last-mile-delivery` |
 | Repository | [IQVO/last-mile-delivery](https://github.com/IQVO/last-mile-delivery) |
-| REST API | [last-mile-delivery-api](/docs/services/last-mile-delivery-api) |
+| REST API | `openapi.yaml` (see [REST API](#rest-api)) |
 
 Every message is a CloudEvents 1.0 structured-mode JSON document (`application/cloudevents+json`).
 `<ctx>.events` topics carry the integration contract; `<ctx>.analytics` topics carry projector input for the
 context's own reports and are never consumed by another context.
 
-## Contract
+## Event contract
 
 
 Event catalog for the **last-mile-delivery** bounded context of the retail
@@ -219,6 +284,14 @@ UTC strings; the service date is `YYYY-MM-DD`; counts are integers;
 optional fields are omitted when absent (never null); evolution is additive
 only. No address and no other PII appears in any event.
 
+
+## REST API
+The context's synchronous surface: the OLTP REST API (`openapi.yaml`) and, where the context has one, the
+separate read-only reports API (`openapi-reports.yaml`) served by its `*-reports` binary from an isolated
+analytical database. Endpoints are unauthenticated fleet-wide. Every operation is one of this service's queries,
+id'd `<context>-api-<operationId>`.
+
+REST contract of the last-mile-delivery bounded context of the retail network (logistics tier), derived from retail-network-docs model/model.yaml (contexts[last-mile-delivery].rest, .aggregates, .publishes, conventions.errors) and adjusted by the orchestrator's contracts-delta and Gap Register resolutions (G5, G11, G16, G17, G34). The context runs the network's delivery stations: it schedules delivery waves (induct cutoff, delivery window, stop capacity), inducts arrived packages into them, plans routes for delivery service partners (DSPs) and records delivery attempts. No endpoint carries an address or any other PII: packages are identified by tracking number and grouped into stops by the opaque `stopKey` that shipping-and-tracking derives at label time. No authentication, consistent with the rest of the network. Every state changing POST takes a required `Idempotency-Key` header (table idempotency_keys, 24 h): a missing or over-long key is 400 `idempotency-key-required`, a key reused with another body on the same resource is 422 `idempotency-key-reused`, and a repeated request replays the stored 2xx response with the header `Idempotent-Replayed: true`. Errors are RFC 9457 `application/problem+json`; the `type` is a slug. The shared slugs are `not-found` (404), `illegal-transition` (409), `concurrent-update` (409) and `validation-failed` (422), plus one slug per model Err name (kebab-case without the `Err` prefix). The first eight operations of this file are the model's REST list; `getWaveStops`, `cancelWave`, `getRoute` and `deactivatePartner` are the additions of Gap Register G11, G17 and G34 (ADR 0002).
 
 ## Architecture diagram
 <NodeGraph />

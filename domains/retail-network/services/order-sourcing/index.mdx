@@ -1,6 +1,6 @@
 ---
 id: order-sourcing
-name: Order Sourcing (events)
+name: Order Sourcing
 version: 1.0.0
 summary: >-
   Decides, as late as the promise allows, which node and path will actually
@@ -13,6 +13,15 @@ badges:
     textColor: blue
     backgroundColor: blue
   - content: consumed
+    textColor: blue
+    backgroundColor: blue
+  - content: Assignments
+    textColor: blue
+    backgroundColor: blue
+  - content: Sourcing policy
+    textColor: blue
+    backgroundColor: blue
+  - content: reports
     textColor: blue
     backgroundColor: blue
 sends:
@@ -307,9 +316,40 @@ receives:
     from:
       - id: nodeTopologyEvents
         version: 1.0.0
+  - id: order-sourcing-api-listAssignments
+    version: 0.1.0
+  - id: order-sourcing-api-getAssignment
+    version: 0.1.0
+  - id: order-sourcing-api-reoptimiseAssignment
+    version: 0.1.0
+  - id: order-sourcing-api-getSourcingPolicy
+    version: 0.1.0
+  - id: order-sourcing-api-putSourcingPolicy
+    version: 0.1.0
+  - id: order-sourcing-api-order-sourcing-api_SERVERS_reports_sourcing-mix
+    version: 0.1.0
+  - id: order-sourcing-api-getSourcingMixReport
+    version: 0.1.0
+  - id: order-sourcing-api-order-sourcing-api_SERVERS_reports_order-splits
+    version: 0.1.0
+  - id: order-sourcing-api-getOrderSplitsReport
+    version: 0.1.0
+  - id: order-sourcing-api-order-sourcing-api_SERVERS_reports_cost-to-serve
+    version: 0.1.0
+  - id: order-sourcing-api-getCostToServeReport
+    version: 0.1.0
+  - id: order-sourcing-api-order-sourcing-api_SERVERS_reports_freshness
+    version: 0.1.0
+  - id: order-sourcing-api-getReportFreshness
+    version: 0.1.0
 schemaPath: asyncapi.yaml
 specifications:
-  asyncapiPath: asyncapi.yaml
+  - type: asyncapi
+    path: asyncapi.yaml
+    name: Order Sourcing Events
+  - type: openapi
+    path: openapi.yaml
+    name: Order Sourcing API
 owners:
   - claudioed
 ---
@@ -327,13 +367,13 @@ Decides, as late as the promise allows, which node and path will actually fulfil
 | CloudEvents type prefix | `com.retailnetwork.commerce.order-sourcing.` |
 | Event source | `/retailnetwork/order-sourcing` |
 | Repository | [IQVO/order-sourcing](https://github.com/IQVO/order-sourcing) |
-| REST API | [order-sourcing-api](/docs/services/order-sourcing-api) |
+| REST API | `openapi.yaml` (see [REST API](#rest-api)) |
 
 Every message is a CloudEvents 1.0 structured-mode JSON document (`application/cloudevents+json`).
 `<ctx>.events` topics carry the integration contract; `<ctx>.analytics` topics carry projector input for the
 context's own reports and are never consumed by another context.
 
-## Contract
+## Event contract
 
 
 Event catalog for the **order-sourcing** bounded context of the retail network (commerce tier): it decides which vendor node and path fulfil each shipment group (ADR 0001, ADR 0002).
@@ -345,6 +385,14 @@ Event catalog for the **order-sourcing** bounded context of the retail network (
 **Envelope (mandatory).** CloudEvents 1.0, structured content mode, Kafka header `content-type: application/cloudevents+json; charset=UTF-8`. `specversion`, `id`, `source` (`/retailnetwork/order-sourcing`), `type`, `subject` (the assignmentId), `time`, `datacontenttype` (`application/json`) and `dataschema` (`urn:retailnetwork:order-sourcing:<stream>:<EventName>:v1`) are all required. Kafka key = the subject. Type = `com.retailnetwork.commerce.order-sourcing.assignment.<EventName>`. A breaking payload change is a new `.v2` type, never a mutation.
 
 **Conventions.** `data` is camelCase; timestamps are RFC 3339 UTC; optional fields are omitted when unset; arrays are always present.
+
+## REST API
+The context's synchronous surface: the OLTP REST API (`openapi.yaml`) and, where the context has one, the
+separate read-only reports API (`openapi-reports.yaml`) served by its `*-reports` binary from an isolated
+analytical database. Endpoints are unauthenticated fleet-wide. Every operation is one of this service's queries,
+id'd `<context>-api-<operationId>`.
+
+REST contract of the order-sourcing bounded context of the retail network, derived from retail-network-docs model/model.yaml (contexts[order-sourcing].rest) and adjusted by the cross-context decisions G5, G10, G12, G13, G14, G20 and G26. Order Sourcing decides which vendor node and path fulfil each shipment group: it keeps a FulfillmentAssignment per group in a virtual queue, re-optimises it until its release point, releases it to one node (a purchase order through vendor-connectivity), reassigns on rejection or expiry, and locks it when the node accepts. This surface is the network-ops planner's: list and inspect assignments, and ask for an immediate re-optimisation of a QUEUED one. Every other change arrives as a Kafka event (see apis/asyncapi.yaml). No PII is held or returned by this context. No authentication, consistent with the rest of the network. Errors are RFC 9457 problem details. The shared problem types are not-found (404), illegal-transition (409), concurrent-update (409) and validation-failed (422); the model's Err names add assignment-locked, release-in-flight, node-excluded, stale-assignment-version (409) and candidate-breaks-promise (422).
 
 ## Architecture diagram
 <NodeGraph />

@@ -1,6 +1,6 @@
 ---
 id: shopping-cart
-name: Shopping Cart (events)
+name: Shopping Cart
 version: 1.0.0
 summary: >-
   Holds a shopper's intent: cart lines, the destination postal prefix, the
@@ -16,6 +16,15 @@ badges:
     textColor: blue
     backgroundColor: blue
   - content: consumed
+    textColor: blue
+    backgroundColor: blue
+  - content: Carts
+    textColor: blue
+    backgroundColor: blue
+  - content: Lines
+    textColor: blue
+    backgroundColor: blue
+  - content: Delivery
     textColor: blue
     backgroundColor: blue
 sends:
@@ -75,9 +84,36 @@ receives:
     from:
       - id: checkoutEvents
         version: 1.0.0
+  - id: shopping-cart-api-createCart
+    version: 0.1.0
+  - id: shopping-cart-api-listCarts
+    version: 0.1.0
+  - id: shopping-cart-api-getCart
+    version: 0.1.0
+  - id: shopping-cart-api-addCartLine
+    version: 0.1.0
+  - id: shopping-cart-api-setCartLineQuantity
+    version: 0.1.0
+  - id: shopping-cart-api-removeCartLine
+    version: 0.1.0
+  - id: shopping-cart-api-setCartDestination
+    version: 0.1.0
+  - id: shopping-cart-api-quoteCartDelivery
+    version: 0.1.0
+  - id: shopping-cart-api-selectCartDelivery
+    version: 0.1.0
+  - id: shopping-cart-api-mergeCartInto
+    version: 0.1.0
+  - id: shopping-cart-api-acceptRequotedOffers
+    version: 0.1.0
 schemaPath: asyncapi.yaml
 specifications:
-  asyncapiPath: asyncapi.yaml
+  - type: asyncapi
+    path: asyncapi.yaml
+    name: Shopping Cart Events
+  - type: openapi
+    path: openapi.yaml
+    name: Shopping Cart API
 owners:
   - claudioed
 ---
@@ -95,13 +131,13 @@ Holds a shopper's intent: cart lines, the destination postal prefix, the deliver
 | CloudEvents type prefix | `com.retailnetwork.storefront.shopping-cart.` |
 | Event source | `/retailnetwork/shopping-cart` |
 | Repository | [IQVO/shopping-cart](https://github.com/IQVO/shopping-cart) |
-| REST API | [shopping-cart-api](/docs/services/shopping-cart-api) |
+| REST API | `openapi.yaml` (see [REST API](#rest-api)) |
 
 Every message is a CloudEvents 1.0 structured-mode JSON document (`application/cloudevents+json`).
 `<ctx>.events` topics carry the integration contract; `<ctx>.analytics` topics carry projector input for the
 context's own reports and are never consumed by another context.
 
-## Contract
+## Event contract
 
 
 Event catalog for the **shopping-cart** bounded context of the storefront (Supporting subdomain): a shopper's held intent, the delivery quote and selections, and the labelled non-binding estimate (ADR 0001, ADR 0002).
@@ -113,6 +149,14 @@ Event catalog for the **shopping-cart** bounded context of the storefront (Suppo
 **Envelope (mandatory).** CloudEvents 1.0, structured content mode, Kafka header `content-type: application/cloudevents+json; charset=UTF-8`. `specversion`, `id`, `source` (`/retailnetwork/shopping-cart`), `type`, `subject` (the cartId), `time`, `datacontenttype` (`application/json`) and `dataschema` (`urn:retailnetwork:shopping-cart:analytics:<EventName>:v1`) are all required. Kafka key = the subject. Type = `com.retailnetwork.storefront.shopping-cart.cart.<EventName>`. A breaking payload change is a new `.v2` type, never a mutation. Dispatch on the full `type`, ignore unknown types, dedupe on `id`.
 
 **Conventions.** `data` is camelCase; instants are RFC 3339 UTC; enums are UPPER_SNAKE.
+
+## REST API
+The context's synchronous surface: the OLTP REST API (`openapi.yaml`) and, where the context has one, the
+separate read-only reports API (`openapi-reports.yaml`) served by its `*-reports` binary from an isolated
+analytical database. Endpoints are unauthenticated fleet-wide. Every operation is one of this service's queries,
+id'd `<context>-api-<operationId>`.
+
+REST contract of the shopping-cart bounded context of the digital storefront, derived from storefront/model/model.yaml (contexts[shopping-cart].rest) and the FINAL model-gap decisions (H1-H6 and checkout H10). The cart holds a shopper's intent: lines, destination postal prefix, the delivery quote delivery-promise returned for the cart (per shipment group, with offers and expiry), the shopper's tier selection per group, and a labelled, non-binding estimate (effective prices + selected tier charges + tax band) so the total cost is visible up front. Without a destination the estimate shows the item subtotal only and estimateComplete is false. One line per item; adding an existing item merges quantities. Any line or destination change clears the quote and the selections. Errors are RFC 9457 problem details (application/problem+json) whose type is /problems/&lt;slug>; shared types are not-found (404), illegal-transition (409), concurrent-update (409) and validation-failed (422), plus one kebab-case slug per Err of the model, and the idempotency problems idempotency-key-required and idempotency-key-invalid (400) and idempotency-key-reused (409). Every POST takes an Idempotency-Key header: a retry with the same key and the same request replays the first answer (Idempotency-Replayed: true), the same key with another request is 409 idempotency-key-reused. PUT and DELETE are idempotent by method. GET /carts is keyset-paged (\{items, nextCursor\}; invalid-limit, invalid-cursor and unknown-query-parameter are 400). No authentication; shopperId is optional (guest-first).
 
 ## Architecture diagram
 <NodeGraph />

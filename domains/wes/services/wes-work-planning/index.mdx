@@ -1,6 +1,6 @@
 ---
 id: wes-work-planning
-name: WES Work Planning (events)
+name: WES Work Planning
 version: 1.0.0
 summary: 'The core WES context: charge forecasts, waveless release and flow balancing.'
 badges:
@@ -17,6 +17,36 @@ badges:
     textColor: blue
     backgroundColor: blue
   - content: workunit
+    textColor: blue
+    backgroundColor: blue
+  - content: Charge Forecast
+    textColor: blue
+    backgroundColor: blue
+  - content: Shift Plan
+    textColor: blue
+    backgroundColor: blue
+  - content: Work Units
+    textColor: blue
+    backgroundColor: blue
+  - content: Release
+    textColor: blue
+    backgroundColor: blue
+  - content: Pool Configuration
+    textColor: blue
+    backgroundColor: blue
+  - content: Telemetry
+    textColor: blue
+    backgroundColor: blue
+  - content: Rebalance
+    textColor: blue
+    backgroundColor: blue
+  - content: Labor Plan View
+    textColor: blue
+    backgroundColor: blue
+  - content: Inventory View
+    textColor: blue
+    backgroundColor: blue
+  - content: Health
     textColor: blue
     backgroundColor: blue
 sends:
@@ -221,9 +251,51 @@ receives:
     from:
       - id: warehouse.process-path-management.events
         version: 1.0.0
+  - id: wes-work-planning-api-getReportsHealthz
+    version: 1.0.0
+  - id: wes-work-planning-api-getReleaseThroughputReport
+    version: 1.0.0
+  - id: wes-work-planning-api-getReleaseThroughputReportFreshness
+    version: 1.0.0
+  - id: wes-work-planning-api-healthCheck
+    version: 1.0.0
+  - id: wes-work-planning-api-readinessCheck
+    version: 1.0.0
+  - id: wes-work-planning-api-enqueueWorkUnit
+    version: 1.0.0
+  - id: wes-work-planning-api-releaseNextWork
+    version: 1.0.0
+  - id: wes-work-planning-api-configurePool
+    version: 1.0.0
+  - id: wes-work-planning-api-sampleBacklog
+    version: 1.0.0
+  - id: wes-work-planning-api-rebalanceDecision
+    version: 1.0.0
+  - id: wes-work-planning-api-getLaborPlanView
+    version: 1.0.0
+  - id: wes-work-planning-api-getWorkUnitsByReference
+    version: 1.0.0
+  - id: wes-work-planning-api-getWorkUnit
+    version: 1.0.0
+  - id: wes-work-planning-api-recordCompletion
+    version: 1.0.0
+  - id: wes-work-planning-api-getInventoryView
+    version: 1.0.0
+  - id: wes-work-planning-api-receiveChargeForecast
+    version: 1.0.0
+  - id: wes-work-planning-api-commitShiftPlan
+    version: 1.0.0
 schemaPath: asyncapi.yaml
 specifications:
-  asyncapiPath: asyncapi.yaml
+  - type: asyncapi
+    path: asyncapi.yaml
+    name: WES Work Planning Events
+  - type: openapi
+    path: openapi.yaml
+    name: WES — Work Planning & Release
+  - type: openapi
+    path: openapi-reports.yaml
+    name: WES Work Planning Reports API
 owners:
   - claudioed
 ---
@@ -241,13 +313,13 @@ The core WES context: charge forecasts, waveless release and flow balancing. Dec
 | CloudEvents type prefix | `com.warehouse.wes.wes-work-planning.` |
 | Event source | `/warehouse/wes-work-planning` |
 | Repository | [IQVO/wes-work-planning](https://github.com/IQVO/wes-work-planning) |
-| REST API | [wes-work-planning-api](/docs/services/wes-work-planning-api) |
+| REST API | `openapi.yaml`<br/>`openapi-reports.yaml` (see [REST API](#rest-api)) |
 
 Every message is a CloudEvents 1.0 structured-mode JSON document (`application/cloudevents+json`).
 `<ctx>.events` topics carry the integration contract; `<ctx>.analytics` topics carry projector input for the
 context's own reports and are never consumed by another context.
 
-## Contract
+## Event contract
 
 
 Asynchronous event contract for the **Work Planning & Release** bounded
@@ -374,6 +446,18 @@ a PACK task fulfillment-execution created during rebin consolidation,
 which carries the order id) is a deliberate, INFO-logged skip: it is
 marked processed and neither retried nor dead-lettered.
 
+
+## REST API
+The context's synchronous surface: the OLTP REST API (`openapi.yaml`) and, where the context has one, the
+separate read-only reports API (`openapi-reports.yaml`) served by its `*-reports` binary from an isolated
+analytical database. Endpoints are unauthenticated fleet-wide. Every operation is one of this service's queries,
+id'd `<context>-api-<operationId>`.
+
+The core bounded context of a Warehouse Execution System (WES). It turns a shift's **charge** (volume due by each CPT — Critical Pull Time, the last moment a parcel can be manifested and still make its truck) into a **plan** (rate × heads per process path), releases work continuously in priority order (waveless — no discrete wave batches), and performs flow balancing off live buffer telemetry using Drum-Buffer-Rope with CPT as the drum. It is the "conductor": downstream of WMS planning/inventory, upstream of WCS equipment control.
+
+Aggregates owned by this service: `ChargeForecast` (volume due by CPT bucket), `ShiftPlan`/`PathPlan` (committed rate × heads × hours split per process path, enforcing `plannedHeads <= installedStations`), `WorkPool` (the priority queue for one process path — release-fed pools enforce a hard WIP limit, flow-fed pools only alarm), and `WorkUnit` (a releasable unit of work with at-most-once assignment and no double-complete).
+
+This service does **not** own equipment control (WCS), inventory reservation, or workforce scheduling — it only *observes* projections of those via Kafka integration events (`LaborPlanObserved`, `UsableInventoryObserved`), exposed read-only through this API. It also does not implement HATEOAS; this is a Richardson Maturity Level 2 API (resource nouns, correct verbs, correct status codes) without hypermedia controls.
 
 ## Architecture diagram
 <NodeGraph />

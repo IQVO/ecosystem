@@ -1,6 +1,6 @@
 ---
 id: outbound-shipping
-name: Outbound Shipping (events)
+name: Outbound Shipping
 version: 1.0.0
 summary: >-
   Gets every manifested package onto the right load before its cutoff, proves
@@ -24,6 +24,24 @@ badges:
     textColor: blue
     backgroundColor: blue
   - content: analytics
+    textColor: blue
+    backgroundColor: blue
+  - content: Packages
+    textColor: blue
+    backgroundColor: blue
+  - content: Loads
+    textColor: blue
+    backgroundColor: blue
+  - content: Bills of lading
+    textColor: blue
+    backgroundColor: blue
+  - content: Sweeps
+    textColor: blue
+    backgroundColor: blue
+  - content: Reports
+    textColor: blue
+    backgroundColor: blue
+  - content: Health
     textColor: blue
     backgroundColor: blue
 sends:
@@ -203,9 +221,44 @@ receives:
     from:
       - id: warehouse.yard-management.events
         version: 1.0.0
+  - id: outbound-shipping-api-stagePackage
+    version: 1.0.0
+  - id: outbound-shipping-api-loadPackage
+    version: 1.0.0
+  - id: outbound-shipping-api-unloadPackage
+    version: 1.0.0
+  - id: outbound-shipping-api-closeLoad
+    version: 1.0.0
+  - id: outbound-shipping-api-reopenLoad
+    version: 1.0.0
+  - id: outbound-shipping-api-cancelLoad
+    version: 1.0.0
+  - id: outbound-shipping-api-voidBillOfLading
+    version: 1.0.0
+  - id: outbound-shipping-api-listLoads
+    version: 1.0.0
+  - id: outbound-shipping-api-getLoad
+    version: 1.0.0
+  - id: outbound-shipping-api-listLoadPackages
+    version: 1.0.0
+  - id: outbound-shipping-api-getBillOfLading
+    version: 1.0.0
+  - id: outbound-shipping-api-runMissedLoadSweep
+    version: 1.0.0
+  - id: outbound-shipping-api-getLoadAdherenceReport
+    version: 1.0.0
+  - id: outbound-shipping-api-getLiveness
+    version: 1.0.0
+  - id: outbound-shipping-api-getReadiness
+    version: 1.0.0
 schemaPath: asyncapi.yaml
 specifications:
-  asyncapiPath: asyncapi.yaml
+  - type: asyncapi
+    path: asyncapi.yaml
+    name: Outbound Shipping Events
+  - type: openapi
+    path: openapi.yaml
+    name: Outbound Shipping API
 owners:
   - claudioed
 ---
@@ -223,13 +276,13 @@ Gets every manifested package onto the right load before its cutoff, proves what
 | CloudEvents type prefix | `com.warehouse.wms.outbound-shipping.` |
 | Event source | `/warehouse/outbound-shipping` |
 | Repository | [IQVO/outbound-shipping](https://github.com/IQVO/outbound-shipping) |
-| REST API | [outbound-shipping-api](/docs/services/outbound-shipping-api) |
+| REST API | `openapi.yaml` (see [REST API](#rest-api)) |
 
 Every message is a CloudEvents 1.0 structured-mode JSON document (`application/cloudevents+json`).
 `<ctx>.events` topics carry the integration contract; `<ctx>.analytics` topics carry projector input for the
 context's own reports and are never consumed by another context.
 
-## Contract
+## Event contract
 
 
 Event contract for the **outbound-shipping** bounded context (WMS
@@ -271,6 +324,38 @@ where `<entity>` is the raising aggregate lowercase with no separators:
 `outboundload`, `shippingpackage`, `billoflading`. Kafka key = aggregate
 id. Dispatch on the full `type`, ignore unknown types, dedupe on `id`.
 
+
+## REST API
+The context's synchronous surface: the OLTP REST API (`openapi.yaml`) and, where the context has one, the
+separate read-only reports API (`openapi-reports.yaml`) served by its `*-reports` binary from an isolated
+analytical database. Endpoints are unauthenticated fleet-wide. Every operation is one of this service's queries,
+id'd `<context>-api-<operationId>`.
+
+Commands and queries of the **outbound-shipping** bounded context (WMS
+subdomain, ADR 0001): staging manifested packages at the door, planning
+and loading the outbound load for one cutoff, closing and ship-confirming
+it on the trailer's physical departure (ADR 0002), and issuing the bill
+of lading.
+
+**Routes.** Every route below is the domain model's `rest` list verbatim:
+dock operators drive package scans (`stagings`, `loadings`,
+`unloadings`), dock supervisors decide loads (`closures`, `reopenings`,
+`cancellations`, BOL `voids`), and a scheduler sweeps missed loads. The
+service is written through a transactional outbox: a REST command
+persists the aggregate AND its already-encoded CloudEvents in one
+transaction; a relay drains them to Kafka
+(`warehouse.outbound-shipping.events`, ADR 0005).
+
+**Idempotency.** Every POST takes an `Idempotency-Key` (fleet REST
+guideline R3): the first request executes, a replay returns the original
+response with `Idempotency-Replayed: true`, and a key reused with a
+DIFFERENT body is a `409 idempotency-key-reused` (R4).
+
+**Errors** are RFC 9457 problem+json with a fleet `code`. The domain
+refusals map 1:1 to the model's invariant errors, e.g.
+`409 packages-outstanding` (`ErrPackagesOutstanding`),
+`409 load-not-closed` (`ErrLoadNotClosed`),
+`422 not-staging-location` (`ErrNotStagingLocation`).
 
 ## Architecture diagram
 <NodeGraph />

@@ -1,6 +1,8 @@
 // Page bodies for generated catalog resources. The generators only emit the spec text and a
 // graph; these templates add what a reader needs to place a resource: what it is for, where it
 // sits in the DDD map, which topics it publishes/consumes and how its messages are enveloped.
+import fs from 'node:fs';
+
 import { CONTEXTS, SUBDOMAINS } from './catalog.contexts.mjs';
 import { derive } from './scripts/check-orphan-events.mjs';
 
@@ -46,6 +48,24 @@ export function escapeMdx(text = '') {
 
 const table = (rows) => rows.map(([k, v]) => `| ${k} | ${v} |`).join('\n');
 
+// One service per bounded context: the service id is the context id and it carries BOTH contracts
+// (`asyncapi.yaml` and the OpenAPI files). generator-asyncapi writes `<ctx>`, generator-openapi still writes a
+// transient `<ctx>-api` (one generator per id merges badly), and scripts/merge-context-services.mjs folds that
+// into `<ctx>` after every generate. REST message ids keep the `<ctx>-api-<operationId>` shape.
+export const serviceName = (ctx) => ctx.split('-').map((w) => (w === 'wes' ? 'WES' : w.charAt(0).toUpperCase() + w.slice(1))).join(' ');
+
+export const DOMAIN_SERVICES_NOTE = `Each bounded context below is ONE service carrying both of its contracts: the Kafka events (its AsyncAPI
+file) and its REST API (its OpenAPI files, including the separate \`*-reports\` analytics binary where one exists).
+The REST operations are listed as the service's queries (ids \`<context>-api-<operationId>\`).`;
+
+// The `REST API` row of a context service's header table. `specFiles` = the OpenAPI file names the service
+// carries (openapi.yaml, openapi-reports.yaml); the operations themselves are in the `## REST API` section.
+export const restApiCell = (specFiles) =>
+  specFiles.length ? `${specFiles.map(code).join('<br/>')} (see [REST API](#rest-api))` : 'none: this context publishes no REST contract';
+
+const generatedSpec = (ctx, file) => new URL(`./.generated-specs/${ctx}/${file}`, import.meta.url);
+const openapiFilesOf = (ctx) => ['openapi.yaml', 'openapi-reports.yaml'].filter((f) => fs.existsSync(generatedSpec(ctx, f)));
+
 // CloudEvents naming per organization: warehouse types are
 // com.warehouse.<subdomain>.<ctx>…, retail-network types are
 // com.retailnetwork.<tier>.<ctx>… (the tier is the type segment, not the domain).
@@ -66,9 +86,7 @@ export function domainMarkdown(id) {
 ${sd.description}
 
 CloudEvents types in this domain follow \`${sd.typePattern ?? `com.warehouse.${id}.<bounded-context>.<entity>.<EventName>`}\`.
-Each bounded context below is documented twice: as an **events** service (the Kafka contract, from its
-AsyncAPI file) and as a **REST API** service (\`<context>-api\`, from its OpenAPI files, including the
-separate \`*-reports\` analytics binary where one exists).
+${DOMAIN_SERVICES_NOTE}
 
 ## Bounded contexts
 | Context | Classification | Tier | Purpose |
@@ -99,37 +117,26 @@ ${table([
   ['CloudEvents type prefix', code(`com.${ceOrg(c)}.${ceSegment(c)}.${ctx}.`)],
   ['Event source', code(`/${ceOrg(c)}/${ctx}`)],
   ['Repository', `[IQVO/${ctx}](${REPO(ctx)})`],
-  ['REST API', `[${ctx}-api](/docs/services/${ctx}-api)`],
+  ['REST API', restApiCell(openapiFilesOf(ctx))],
 ])}
 
 Every message is a CloudEvents 1.0 structured-mode JSON document (\`application/cloudevents+json\`).
 \`<ctx>.events\` topics carry the integration contract; \`<ctx>.analytics\` topics carry projector input for the
 context's own reports and are never consumed by another context.
 
-## Contract
+## Event contract
 ${markdown}`;
 }
 
-export function apiServiceMarkdown({ service, markdown }) {
-  const ctx = service.id.replace(/-api$/, '');
-  const c = CONTEXTS[ctx];
-  return `## Purpose
-${escapeMdx(c.purpose)}
+// Body of the transient `<ctx>-api` service generator-openapi writes. Only its `## REST API` section survives:
+// scripts/merge-context-services.mjs inserts it into the `<ctx>` service page (before `## Architecture diagram`).
+export function apiServiceMarkdown({ markdown }) {
+  return `## REST API
+The context's synchronous surface: the OLTP REST API (\`openapi.yaml\`) and, where the context has one, the
+separate read-only reports API (\`openapi-reports.yaml\`) served by its \`*-reports\` binary from an isolated
+analytical database. Endpoints are unauthenticated fleet-wide. Every operation is one of this service's queries,
+id'd \`<context>-api-<operationId>\`.
 
-| | |
-|---|---|
-${table([
-  ['Bounded context', code(ctx)],
-  ['Domain', `${SUBDOMAINS[c.subdomain].name} (${code(c.subdomain)})`],
-  ['DDD classification', c.classification],
-  ['Tier', c.tier],
-  ['Repository', `[IQVO/${ctx}](${REPO(ctx)})`],
-  ['Events', `[${ctx}](/docs/services/${ctx})`],
-])}
-
-This service groups the context's synchronous surface: the OLTP REST API (\`openapi.yaml\`) and, where the
-context has one, the separate read-only reports API (\`openapi-reports.yaml\`) served by its \`*-reports\`
-binary from an isolated analytical database. Endpoints are unauthenticated fleet-wide.
 ${markdown}`;
 }
 

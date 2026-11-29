@@ -1,6 +1,6 @@
 ---
 id: asrs-control
-name: Asrs Control (events)
+name: Asrs Control
 version: 1.0.0
 summary: >-
   Store and retrieve containers in the automated storage and retrieval system at
@@ -22,6 +22,12 @@ badges:
     textColor: blue
     backgroundColor: blue
   - content: telegram
+    textColor: blue
+    backgroundColor: blue
+  - content: storage-jobs
+    textColor: blue
+    backgroundColor: blue
+  - content: health
     textColor: blue
     backgroundColor: blue
 sends:
@@ -75,10 +81,29 @@ sends:
     to:
       - id: warehouse.asrs-control.analytics
         version: 1.0.0
-receives: []
+receives:
+  - id: asrs-control-api-getLiveness
+    version: 1.0.0
+  - id: asrs-control-api-getReadiness
+    version: 1.0.0
+  - id: asrs-control-api-getAsrs
+    version: 1.0.0
+  - id: asrs-control-api-createStorageJob
+    version: 1.0.0
+  - id: asrs-control-api-getStorageJob
+    version: 1.0.0
+  - id: asrs-control-api-cancelStorageJob
+    version: 1.0.0
+  - id: asrs-control-api-confirmPortPickup
+    version: 1.0.0
 schemaPath: asyncapi.yaml
 specifications:
-  asyncapiPath: asyncapi.yaml
+  - type: asyncapi
+    path: asyncapi.yaml
+    name: Asrs Control Events
+  - type: openapi
+    path: openapi.yaml
+    name: asrs-control API
 owners:
   - claudioed
 ---
@@ -96,13 +121,13 @@ Store and retrieve containers in the automated storage and retrieval system at t
 | CloudEvents type prefix | `com.warehouse.wes.asrs-control.` |
 | Event source | `/warehouse/asrs-control` |
 | Repository | [IQVO/asrs-control](https://github.com/IQVO/asrs-control) |
-| REST API | [asrs-control-api](/docs/services/asrs-control-api) |
+| REST API | `openapi.yaml` (see [REST API](#rest-api)) |
 
 Every message is a CloudEvents 1.0 structured-mode JSON document (`application/cloudevents+json`).
 `<ctx>.events` topics carry the integration contract; `<ctx>.analytics` topics carry projector input for the
 context's own reports and are never consumed by another context.
 
-## Contract
+## Event contract
 
 
 Event contract of the **asrs-control** bounded context (WCS tier, Generic, segment `wes`; ADR 0001, ADR 0003).
@@ -131,6 +156,27 @@ point of view: `subscribe` = asrs-control publishes (the down topic), `publish` 
 topic). equipment-emulator's `apis/asyncapi.yaml` describes the same two channels from the PLC side. The
 telegrams carry rack positions; they never leave the link (invariant 6).
 
+
+## REST API
+The context's synchronous surface: the OLTP REST API (`openapi.yaml`) and, where the context has one, the
+separate read-only reports API (`openapi-reports.yaml`) served by its `*-reports` binary from an isolated
+analytical database. Endpoints are unauthenticated fleet-wide. Every operation is one of this service's queries,
+id'd `<context>-api-<operationId>`.
+
+The subsystem-controller interface of **asrs-control** (WCS tier, Generic; ADR 0001), called by
+material-flow-control (WCS context map relationship 5). A store or retrieve is accepted or refused at once
+(`202` or `422`); its progress is reported only by events on `warehouse.asrs-control.events`
+(ContainerStored, ContainerPresentedAtPort, StorageJobFailed). Rack positions never appear here.
+
+**Idempotency.** Every POST requires `Idempotency-Key` (1-128 characters). The first request executes; a
+retry with the same key and body returns the stored answer with `Idempotency-Replayed: true`; the same key
+with another body is `409 idempotency-key-reused`. Only 2xx and FINAL refusals are stored (24 hours):
+`bad-request`, `invalid-parameter`, `asrs-not-found`, `storage-job-not-found`, `unknown-port`,
+`wrong-port-kind`. RETRYABLE refusals release the key, so a retry under the same key executes again:
+`unknown-container`, `container-busy`, `container-already-stored`, `storage-full`, `aisle-unavailable`,
+`port-unreachable`, `port-not-presenting`, `job-not-cancellable`, `job-ended`.
+
+**Errors** are RFC 9457 `application/problem+json` with a stable `code`. No authentication (fleet rule).
 
 ## Architecture diagram
 <NodeGraph />

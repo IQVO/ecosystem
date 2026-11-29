@@ -14,8 +14,11 @@ channels/      one page per Kafka topic (warehouse.<ctx>.events | .analytics)
 users/         owners
 ```
 
-Each context is two services: `<ctx>` (events, from `apis/asyncapi.yaml`) and `<ctx>-api` (REST, from
-`apis/openapi.yaml` + `apis/openapi-reports.yaml`).
+Each context is ONE service, id `<ctx>`, carrying both of its contracts: the events (`apis/asyncapi.yaml`)
+and the REST API (`apis/openapi.yaml` + `apis/openapi-reports.yaml`, operations as queries id'd
+`<ctx>-api-<operationId>`). `npm run generate` folds generator-openapi's transient `<ctx>-api` service into it
+(`scripts/merge-context-services.mjs`); the former `/docs/services/<ctx>-api/...` URLs answer 301
+(`nginx.legacy-service-ids.map`).
 
 ## Workflow
 
