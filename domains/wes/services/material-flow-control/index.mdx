@@ -1,6 +1,6 @@
 ---
 id: material-flow-control
-name: Material Flow Control (events)
+name: Material Flow Control
 version: 0.1.0
 summary: >-
   The material flow controller of the WCS tier and the one door from the WES to
@@ -25,6 +25,21 @@ badges:
     textColor: blue
     backgroundColor: blue
   - content: subsystemcapacity
+    textColor: blue
+    backgroundColor: blue
+  - content: transport-requests
+    textColor: blue
+    backgroundColor: blue
+  - content: container-tracks
+    textColor: blue
+    backgroundColor: blue
+  - content: stations
+    textColor: blue
+    backgroundColor: blue
+  - content: subsystems
+    textColor: blue
+    backgroundColor: blue
+  - content: probes
     textColor: blue
     backgroundColor: blue
 sends:
@@ -114,9 +129,32 @@ receives:
     from:
       - id: amrFleetControlEvents
         version: 1.0.0
+  - id: material-flow-control-api-healthz
+    version: 0.1.0
+  - id: material-flow-control-api-readyz
+    version: 0.1.0
+  - id: material-flow-control-api-requestTransport
+    version: 0.1.0
+  - id: material-flow-control-api-getTransport
+    version: 0.1.0
+  - id: material-flow-control-api-cancelTransport
+    version: 0.1.0
+  - id: material-flow-control-api-getContainerTrack
+    version: 0.1.0
+  - id: material-flow-control-api-resolveClarification
+    version: 0.1.0
+  - id: material-flow-control-api-getStation
+    version: 0.1.0
+  - id: material-flow-control-api-listSubsystems
+    version: 0.1.0
 schemaPath: asyncapi.yaml
 specifications:
-  asyncapiPath: asyncapi.yaml
+  - type: asyncapi
+    path: asyncapi.yaml
+    name: Material Flow Control Events
+  - type: openapi
+    path: openapi.yaml
+    name: material-flow-control
 owners:
   - claudioed
 ---
@@ -134,16 +172,53 @@ The material flow controller of the WCS tier and the one door from the WES to th
 | CloudEvents type prefix | `com.warehouse.wes.material-flow-control.` |
 | Event source | `/warehouse/material-flow-control` |
 | Repository | [IQVO/material-flow-control](https://github.com/IQVO/material-flow-control) |
-| REST API | [material-flow-control-api](/docs/services/material-flow-control-api) |
+| REST API | `openapi.yaml` (see [REST API](#rest-api)) |
 
 Every message is a CloudEvents 1.0 structured-mode JSON document (`application/cloudevents+json`).
 `<ctx>.events` topics carry the integration contract; `<ctx>.analytics` topics carry projector input for the
 context's own reports and are never consumed by another context.
 
-## Contract
+## Event contract
 
 
 The facts of material-flow-control, the WCS material flow controller and the one door from the WES to the automation: transport requests accepted or rejected, containers arriving at goods-to-person stations, transports completed or failed, containers sent to clarification, and the aggregated capacity of the AMR fleet, the AS/RS and the stations. CloudEvents 1.0 structured mode; every event is written to warehouse.material-flow-control.events and warehouse.material-flow-control.analytics under the same id; the Kafka key is the subject; every *_at is material-flow-control's own clock. No payload names a robot, leg, node, shuttle, aisle, rack position, port or storage job (seam decision 3). It consumes ten facts of the two subsystem controllers (asrsControlEvents, amrFleetControlEvents; WCS context map relationships 4 and 5) and commits every other type on those topics past.
+
+## REST API
+The context's synchronous surface: the OLTP REST API (`openapi.yaml`) and, where the context has one, the
+separate read-only reports API (`openapi-reports.yaml`) served by its `*-reports` binary from an isolated
+analytical database. Endpoints are unauthenticated fleet-wide. Every operation is one of this service's queries,
+id'd `<context>-api-<operationId>`.
+
+The relationship-1 interface of **material-flow-control** (WCS tier, Supporting; ADR 0001, ADR 0005): the one
+door from the WES (fulfillment-execution) to the automation. A transport request is accepted or rejected at
+once (`202` or `422`); its progress is reported only through events on `warehouse.material-flow-control.events`
+(TransportAccepted, ContainerArrivedAtStation, TransportCompleted, TransportFailed), never by polling.
+
+Base path: the Service `material-flow-control` on :8080 (in-cluster
+`http://material-flow-control.warehouse-systems.svc.cluster.local`), through Kong at
+`/api/material-flow-control`. Every POST requires `Idempotency-Key` (1-128 printable ASCII characters); a replayed answer carries
+`Idempotency-Replayed: true`. Bodies snake_case; errors RFC 9457 `application/problem+json` with a stable
+`code`. No authentication. Location vocabulary: the AS/RS is addressed by its logical `LocationCode`
+(`WH1-AUTO-ASRS-ASRS1-00-00-S`, plan 05a D14); a goods-to-person station by its station id (`ST1`) or its
+`LocationCode`; any other place (decant, pack station, dock door, forward-area handoff, clarification point)
+by its `LocationCode`. No route or body names a robot, a leg, a node or a storage job.
+
+**Two idempotency layers.** The fleet `Idempotency-Key` (24 hours) and the domain key `transport_request_id`
+(a retry of the same id and request returns the original outcome and creates nothing; the same id with
+another request is `409 transport-request-conflict`; a rejected id stays rejected, so the caller sends a NEW
+`transport_request_id`, derived from the task id and the attempt, to try again).
+
+**Replay classes** (every problem type declares one): FINAL — a function of the request alone, stored and
+replayed (`bad-request`, `invalid-parameter`, `transport-request-conflict`, `station-not-found`,
+`unknown-location`, `idempotency-key-required`, `idempotency-key-invalid`, `idempotency-key-reused`); OUTCOME — the four rejections
+(`unknown-container`, `container-busy`, `destination-unreachable`, `subsystem-unavailable`): the rejection
+record and `TransportRejected` commit WITH
+the stored answer, and a replay creates nothing; RETRYABLE — the key is released, so a retry under the same key
+executes again (`transport-request-not-found`, `container-track-not-found` — the caller mints the
+`transport_request_id` and a `ContainerStored` fact or an acceptance creates a track, so the target can exist
+by the retry; `transport-not-cancellable`, `transport-ended`, `not-in-clarification`, `internal-error`,
+`dependency-unavailable`). 2xx answers are stored; 5xx answers and panics never are. Releasing a key means the
+same key with another body is a NEW request, not `idempotency-key-reused`.
 
 ## Architecture diagram
 <NodeGraph />

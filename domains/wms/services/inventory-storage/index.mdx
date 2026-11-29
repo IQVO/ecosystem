@@ -1,6 +1,6 @@
 ---
 id: inventory-storage
-name: Inventory Storage (events)
+name: Inventory Storage
 version: 1.0.0
 summary: Authoritative record of what is held where and how much of it is usable.
 badges:
@@ -26,6 +26,39 @@ badges:
     textColor: blue
     backgroundColor: blue
   - content: inbound-receiving
+    textColor: blue
+    backgroundColor: blue
+  - content: Stock
+    textColor: blue
+    backgroundColor: blue
+  - content: Reservations
+    textColor: blue
+    backgroundColor: blue
+  - content: Inventory
+    textColor: blue
+    backgroundColor: blue
+  - content: Bins
+    textColor: blue
+    backgroundColor: blue
+  - content: Products
+    textColor: blue
+    backgroundColor: blue
+  - content: Health
+    textColor: blue
+    backgroundColor: blue
+  - content: Transfers
+    textColor: blue
+    backgroundColor: blue
+  - content: Reports
+    textColor: blue
+    backgroundColor: blue
+  - content: HeldStock
+    textColor: blue
+    backgroundColor: blue
+  - content: Containers
+    textColor: blue
+    backgroundColor: blue
+  - content: Totes
     textColor: blue
     backgroundColor: blue
 sends:
@@ -206,8 +239,7 @@ receives:
     from:
       - id: warehouse.inbound-receiving.events
         version: 1.0.0
-  - id: >-
-      network-inventory-planning-NetworkInventoryPlanningTransferAllocationRequested
+  - id: network-inventory-planning-NetworkInventoryPlanningTransferAllocationRequested
     version: 1.0.0
     from:
       - id: warehouse.network-inventory-planning.events
@@ -257,15 +289,79 @@ receives:
     from:
       - id: warehouse.slotting-optimization.events
         version: 1.0.0
-  - id: >-
-      network-inventory-planning-NetworkInventoryPlanningTransferAllocationReleaseRequested
+  - id: network-inventory-planning-NetworkInventoryPlanningTransferAllocationReleaseRequested
     version: 1.0.0
     from:
       - id: warehouse.network-inventory-planning.events
         version: 1.0.0
+  - id: inventory-storage-api-getHealthz
+    version: 1.0.0
+  - id: inventory-storage-api-getReadyz
+    version: 1.0.0
+  - id: inventory-storage-api-receiveStock
+    version: 1.0.0
+  - id: inventory-storage-api-stowStock
+    version: 1.0.0
+  - id: inventory-storage-api-getReservationsByDemandRef
+    version: 1.0.0
+  - id: inventory-storage-api-reserveStock
+    version: 1.0.0
+  - id: inventory-storage-api-revokeReservation
+    version: 1.0.0
+  - id: inventory-storage-api-confirmPick
+    version: 1.0.0
+  - id: inventory-storage-api-getUsableInventory
+    version: 1.0.0
+  - id: inventory-storage-api-registerBin
+    version: 1.0.0
+  - id: inventory-storage-api-getBin
+    version: 1.0.0
+  - id: inventory-storage-api-runCycleCount
+    version: 1.0.0
+  - id: inventory-storage-api-stageTransferReceipt
+    version: 1.0.0
+  - id: inventory-storage-api-stowTransferStock
+    version: 1.0.0
+  - id: inventory-storage-api-relocateStock
+    version: 1.0.0
+  - id: inventory-storage-api-getRelocation
+    version: 1.0.0
+  - id: inventory-storage-api-getContainer
+    version: 1.0.0
+  - id: inventory-storage-api-stowContainer
+    version: 1.0.0
+  - id: inventory-storage-api-breakCase
+    version: 1.0.0
+  - id: inventory-storage-api-listBinContainers
+    version: 1.0.0
+  - id: inventory-storage-api-registerTote
+    version: 1.0.0
+  - id: inventory-storage-api-getTote
+    version: 1.0.0
+  - id: inventory-storage-api-fillTote
+    version: 1.0.0
+  - id: inventory-storage-api-stowTote
+    version: 1.0.0
+  - id: inventory-storage-api-listBinTotes
+    version: 1.0.0
+  - id: inventory-storage-api-listHeldStock
+    version: 1.0.0
+  - id: inventory-storage-api-getHeldUnit
+    version: 1.0.0
+  - id: inventory-storage-api-decideHeldDisposition
+    version: 1.0.0
+  - id: inventory-storage-api-getFlowAccuracyReport
+    version: 1.0.0
+  - id: inventory-storage-api-getFlowAccuracyFreshness
+    version: 1.0.0
 schemaPath: asyncapi.yaml
 specifications:
-  asyncapiPath: asyncapi.yaml
+  - type: asyncapi
+    path: asyncapi.yaml
+    name: Inventory Storage Events
+  - type: openapi
+    path: openapi.yaml
+    name: Inventory & Storage API
 owners:
   - claudioed
 ---
@@ -283,13 +379,13 @@ Authoritative record of what is held where and how much of it is usable. Impleme
 | CloudEvents type prefix | `com.warehouse.wms.inventory-storage.` |
 | Event source | `/warehouse/inventory-storage` |
 | Repository | [IQVO/inventory-storage](https://github.com/IQVO/inventory-storage) |
-| REST API | [inventory-storage-api](/docs/services/inventory-storage-api) |
+| REST API | `openapi.yaml` (see [REST API](#rest-api)) |
 
 Every message is a CloudEvents 1.0 structured-mode JSON document (`application/cloudevents+json`).
 `<ctx>.events` topics carry the integration contract; `<ctx>.analytics` topics carry projector input for the
 context's own reports and are never consumed by another context.
 
-## Contract
+## Event contract
 
 
 Domain-event catalog for the **inventory-storage** bounded context, the WMS-tier authoritative record of what is held where, and what portion of it is usable. This context implements Amazon-style chaotic (random) stow: there is no fixed product location — an inbound item may be stowed into any free bin, and this service records the exact bin it landed in. It supplies "stock reality" to the Work Planning bounded context (wes-work-planning) and makes allocation a *revocable* reservation, so a failed physical pick never strands an order.
@@ -306,6 +402,18 @@ Domain-event catalog for the **inventory-storage** bounded context, the WMS-tier
 
 **CloudEvents is mandatory (ADR-0024).** Every message on both topics is exactly the CloudEvents 1.0 structured-mode event documented here — all of `specversion`, `id`, `source`, `type`, `subject`, `time`, `datacontenttype` and `dataschema` are required — and every Kafka message carries the header `content-type: application/cloudevents+json; charset=UTF-8`. The same `type` names an occurrence on both topics; `dataschema` (`urn:warehouse:inventory-storage:<events|analytics>:<EventName>:v1`) names the payload shape. Each schema's `data` is the exact wire payload; `StockReserved` and `ReservationRevoked`, which reach both topics, give one `data` shape per `dataschema`. There is no other envelope.
 
+
+## REST API
+The context's synchronous surface: the OLTP REST API (`openapi.yaml`) and, where the context has one, the
+separate read-only reports API (`openapi-reports.yaml`) served by its `*-reports` binary from an isolated
+analytical database. Endpoints are unauthenticated fleet-wide. Every operation is one of this service's queries,
+id'd `<context>-api-<operationId>`.
+
+The WMS-tier authoritative record of what is held where, and what portion of it is usable, for the warehouse-systems platform. This bounded context implements Amazon-style chaotic (random) stow: there is no fixed product location — an inbound item may be stowed into any free bin, and this service records the exact bin it landed in. It supplies "stock reality" to the Work Planning bounded context and makes allocation a revocable reservation, so a failed physical pick or delivery never strands an order: a reservation can always be revoked and re-satisfied from a different physical holding.
+
+Its aggregates are **StockUnit** (a quantity of a SKU at a specific bin — every physical item has exactly one known bin, or is flagged Unlocated), **Bin/Location** (a coded slot with fixed capacity; any SKU may occupy any free bin, chaotic-storage style), and **Reservation** (a revocable binding of quantity to demand, with a timeout). "Usable" inventory — on-hand minus active reservations minus held/unlocated stock — is what constrains what this service will let you reserve, not raw on-hand quantity.
+
+Out of this service's boundary: it does not pick, pack, ship, route associates, or manage stations/tasks/labor (that is Work Planning / fulfillment-execution); and it does not decide *what* to receive or forecast demand. Bins are registered declaratively by inventory control via `PUT /bins/{binId}` (ADR 0025); every reservation allocation names the bin to pick from (`allocations[].binId`). Error responses across this API use RFC 7807 (`application/problem+json`) Problem Details.
 
 ## Architecture diagram
 <NodeGraph />

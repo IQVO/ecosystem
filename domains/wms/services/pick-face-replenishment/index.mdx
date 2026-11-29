@@ -1,6 +1,6 @@
 ---
 id: pick-face-replenishment
-name: Pick Face Replenishment (events)
+name: Pick Face Replenishment
 version: 1.0.0
 summary: >-
   Min/max forward pick-face replenishment: raises requests that move stock from
@@ -17,6 +17,24 @@ badges:
     textColor: blue
     backgroundColor: blue
   - content: consumed
+    textColor: blue
+    backgroundColor: blue
+  - content: Policies
+    textColor: blue
+    backgroundColor: blue
+  - content: Pick faces
+    textColor: blue
+    backgroundColor: blue
+  - content: Replenishments
+    textColor: blue
+    backgroundColor: blue
+  - content: Sites
+    textColor: blue
+    backgroundColor: blue
+  - content: Health
+    textColor: blue
+    backgroundColor: blue
+  - content: Reports
     textColor: blue
     backgroundColor: blue
 sends:
@@ -96,9 +114,51 @@ receives:
     from:
       - id: warehouse.product-master.events
         version: 1.1.0
+  - id: pick-face-replenishment-api-listPolicies
+    version: 1.0.0
+  - id: pick-face-replenishment-api-declarePolicy
+    version: 1.0.0
+  - id: pick-face-replenishment-api-getPolicy
+    version: 1.0.0
+  - id: pick-face-replenishment-api-removePolicy
+    version: 1.0.0
+  - id: pick-face-replenishment-api-listPickFaces
+    version: 1.0.0
+  - id: pick-face-replenishment-api-requestReplenishment
+    version: 1.0.0
+  - id: pick-face-replenishment-api-listReplenishments
+    version: 1.0.0
+  - id: pick-face-replenishment-api-getReplenishment
+    version: 1.0.0
+  - id: pick-face-replenishment-api-cancelReplenishment
+    version: 1.0.0
+  - id: pick-face-replenishment-api-evaluateSite
+    version: 1.0.0
+  - id: pick-face-replenishment-api-healthz
+    version: 1.0.0
+  - id: pick-face-replenishment-api-readyz
+    version: 1.0.0
+  - id: pick-face-replenishment-api-pick-face-replenishment-api_SERVERS_reports_replenishment-funnel
+    version: 1.0.0
+  - id: pick-face-replenishment-api-getReplenishmentFunnel
+    version: 1.0.0
+  - id: pick-face-replenishment-api-pick-face-replenishment-api_SERVERS_reports_freshness
+    version: 1.0.0
+  - id: pick-face-replenishment-api-getReportsFreshness
+    version: 1.0.0
+  - id: order-management-SiteSkuDemandChanged
+    version: 1.0.0
+    from:
+      - id: warehouse.order-management.events
+        version: 1.0.0
 schemaPath: asyncapi.yaml
 specifications:
-  asyncapiPath: asyncapi.yaml
+  - type: asyncapi
+    path: asyncapi.yaml
+    name: Pick Face Replenishment Events
+  - type: openapi
+    path: openapi.yaml
+    name: Pick-Face Replenishment API
 owners:
   - claudioed
 ---
@@ -116,13 +176,13 @@ Min/max forward pick-face replenishment: raises requests that move stock from re
 | CloudEvents type prefix | `com.warehouse.wms.pick-face-replenishment.` |
 | Event source | `/warehouse/pick-face-replenishment` |
 | Repository | [IQVO/pick-face-replenishment](https://github.com/IQVO/pick-face-replenishment) |
-| REST API | [pick-face-replenishment-api](/docs/services/pick-face-replenishment-api) |
+| REST API | `openapi.yaml` (see [REST API](#rest-api)) |
 
 Every message is a CloudEvents 1.0 structured-mode JSON document (`application/cloudevents+json`).
 `<ctx>.events` topics carry the integration contract; `<ctx>.analytics` topics carry projector input for the
 context's own reports and are never consumed by another context.
 
-## Contract
+## Event contract
 
 
 Event catalog for the **pick-face-replenishment** bounded context (WMS
@@ -164,6 +224,38 @@ are all required. Kafka key = the subject. Type =
 `com.warehouse.wms.pick-face-replenishment.<entity>.<EventName>`. A breaking
 payload change is a new `.v2` type, never a mutation.
 
+
+## REST API
+The context's synchronous surface: the OLTP REST API (`openapi.yaml`) and, where the context has one, the
+separate read-only reports API (`openapi-reports.yaml`) served by its `*-reports` binary from an isolated
+analytical database. Endpoints are unauthenticated fleet-wide. Every operation is one of this service's queries,
+id'd `<context>-api-<operationId>`.
+
+The WMS-tier owner of forward pick-face replenishment in the warehouse-systems
+platform (ADR 0001, ADR 0002). It watches the stock level of every forward
+pick face against an explicit **min/max policy** per site and SKU, and when
+the projected level reaches the minimum it raises a **replenishment request**:
+move a quantity of the SKU from a reserve bin to the forward bin, never more
+than the policy maximum. Policy `MIN_MAX` is the only v1 policy; the source
+bin policy is `fullest-reserve-bin-v1` (the reserve bin of the same site with
+the most usable stock).
+
+This service moves no stock and creates no floor work. A request is
+published as `ReplenishmentRequested`; wes-work-planning plans it as
+`REPLENISH` work, fulfillment-execution runs it with an operator and
+inventory-storage records the relocation (reason `REPLENISHMENT`). The
+resulting `StockRelocated` comes back and completes the request. A request is
+cancelled when the operator says so, when a newer approved slot plan no longer
+assigns the SKU to that forward bin, or when its policy is removed.
+
+Stock levels, forward assignments and locations are read from local copies fed
+by events (ADR 0003); this API never calls a sibling context. Events are
+published as CloudEvents on `warehouse.pick-face-replenishment.events` through
+a transactional outbox (see `apis/asyncapi.yaml`).
+
+Errors are RFC 7807 problem documents with
+`type = https://errors.pick-face-replenishment.warehouse-systems.dev/<slug>`.
+There is no authentication layer (fleet decision 2026-09-11).
 
 ## Architecture diagram
 <NodeGraph />
