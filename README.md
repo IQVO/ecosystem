@@ -42,6 +42,20 @@ Do not `rm -rf domains`: `domains/operator-experience/` is hand-written. Regener
 Page bodies come from `catalog.markdown.mjs` (purpose, classification, topics, CloudEnvelope table) plus the
 spec text; classification/tier/purpose per context live in `catalog.contexts.mjs`.
 
+The REST message type follows the fleet standard: GET/HEAD are `queries`, every other method a `command`
+(`httpMethodsToMessages` in `eventcatalog.config.js`; the generator files every operation as a query unless told).
+A page's type is its folder: when an operation's type changes, the generator writes the new folder and leaves
+the old one, so delete the old `queries/<operationId>/` by hand. iqvo-assets-control reports a
+CATALOG_KIND_MISMATCH for a page filed under the wrong folder.
+
+Cross-context REST dependencies are not in the specs (a caller's OpenAPI lists only what it serves): the
+caller's `<ctx>-api` page carries them as `sends` pointers to the provider's operation page, sourced from the
+caller's System Assets bundle (`system/<version>/interactions.yaml`). The generators preserve these pointers.
+iqvo-assets-control's CATALOG_DRIFT checks them against the bundles in both directions: a call the bundle no
+longer declares turns the pointer into a catalog-only drift (remove it), a call without a pointer into a
+bundle-only one (add it). Retired operations and events leave the same way: drop the pointer, then the page
+that no pointer names. MCP tools and A2A calls are not catalog messages.
+
 ## Adding a context
 
 1. Add it to `catalog.contexts.mjs` (subdomain + the Kafka topics it **publishes**).

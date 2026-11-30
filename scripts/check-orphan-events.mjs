@@ -41,7 +41,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SPECS = path.join(ROOT, 'specs');
 const ALLOWLIST_FILE = path.join(SPECS, 'no-consumer-reasons.yaml');
 
-const TYPE_RE = /^com\.(warehouse|retailnetwork)\.([a-z-]+)\.([a-z-]+)\.([a-zA-Z]+)\.([A-Z][A-Za-z0-9]+)$/;
+// A breaking payload change is published under a new type with a `.v2`-style suffix
+// (warehouse-docs event-standard-cloudevents.md); the suffix is part of the type.
+const TYPE_RE = /^com\.(warehouse|retailnetwork)\.([a-z-]+)\.([a-z-]+)\.([a-zA-Z]+)\.([A-Z][A-Za-z0-9]+)(\.v[0-9]+)?$/;
 const REASON_KEY = 'x-no-consumer-reason';
 
 // com.<org>.<sub>.<segment> -> context key. Type segments equal the context
