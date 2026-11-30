@@ -43,6 +43,10 @@ const openapiGenerators = Object.entries(SUBDOMAINS).map(([id, sd]) => [
     services: sd.contexts.map((ctx) => ({ id: `${ctx}-api`, name: `${title(ctx)} API`, summary: `REST API of ${ctx}. ${summaryOf(ctx)}`, generateMarkdown: apiServiceMarkdown, path: [spec(ctx, 'openapi.yaml'), ...reportsSpec(ctx)], owners: OWNERS })),
     domain: domainFor(id, sd),
     sidebarBadgeType: 'HTTP_METHOD',
+    // Message type follows the fleet REST standard (iqvo-assets-control classifies the same way): GET/HEAD are
+    // queries, every other method is a command. The generator files every operation as a query unless told; the
+    // type is the page folder (`queries/` or `commands/`) and `x-eventcatalog-message-type` on an operation still wins.
+    httpMethodsToMessages: { GET: 'query', HEAD: 'query', POST: 'command', PUT: 'command', PATCH: 'command', DELETE: 'command' },
     // operationIds repeat across services (getHealthz, ...); keep message ids globally unique.
     messages: { id: { prefixWithServiceId: true } },
   },
