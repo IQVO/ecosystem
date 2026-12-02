@@ -42,9 +42,19 @@ function read(file) {
   if (!m) throw new Error(`${file}: no frontmatter`);
   return { fm: load(m[1]) ?? {}, body: m[2] };
 }
+// Content of `file`, or null when it does not exist. The read itself is the check (one call, no window between
+// an existence probe and the access); ONLY ENOENT means "absent", every other read error still throws.
+function readIfPresent(file) {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
 function write(file, { fm, body }) {
   const text = `---\n${dump(fm, { lineWidth: 80 })}---\n${body.trim()}\n`;
-  if (!DRY && (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== text)) fs.writeFileSync(file, text);
+  if (!DRY && readIfPresent(file) !== text) fs.writeFileSync(file, text);
 }
 
 // --- merge helpers -------------------------------------------------------------------------------------------
@@ -228,7 +238,7 @@ for (const dom of fs.readdirSync(DOMAINS)) {
 if (legacyMap.size) {
   const lines = [...legacyMap.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, v]) => `${k} ${v};`);
   const text = `${MAP_HEADER}${lines.join('\n')}\n`;
-  if (!DRY && (!fs.existsSync(MAP_FILE) || fs.readFileSync(MAP_FILE, 'utf8') !== text)) fs.writeFileSync(MAP_FILE, text);
+  if (!DRY && readIfPresent(MAP_FILE) !== text) fs.writeFileSync(MAP_FILE, text);
 }
 console.log(`merge-context-services: folded ${report.length} REST service(s)${DRY ? ' (dry run)' : ''}`);
 for (const r of report) console.log(`  ${r}`);
