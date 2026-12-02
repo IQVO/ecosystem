@@ -139,11 +139,10 @@ const MAP_HEADER = `# Frozen legacy table: pre-merge REST service ids -> the con
 # /…/services/<ctx>[/<version>]/…; keys are never rewritten once written.
 `;
 const legacyMap = new Map();
-if (fs.existsSync(MAP_FILE)) {
-  for (const line of fs.readFileSync(MAP_FILE, 'utf8').split('\n')) {
-    const m = /^([^\s#]+)\s+([^\s;]+);$/.exec(line.trim());
-    if (m) legacyMap.set(m[1], m[2]);
-  }
+// one read is the check (see readIfPresent): no existence probe here either, the write below must not depend on one
+for (const line of (readIfPresent(MAP_FILE) ?? '').split('\n')) {
+  const m = /^([^\s#]+)\s+([^\s;]+);$/.exec(line.trim());
+  if (m) legacyMap.set(m[1], m[2]);
 }
 const addLegacy = (k, v) => { if (!legacyMap.has(k)) legacyMap.set(k, v); };
 
