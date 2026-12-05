@@ -12,7 +12,8 @@ info:
     Event contract of the **amr-fleet-control** bounded context (WCS tier,
     Generic, segment `wes`; ADR 0001, ADR 0003).
 
-    Seven facts. material-flow-control (WCS plan 04) consumes five:
+    Eleven facts: seven about legs, robots, capacity and traffic control, and
+    four about traffic areas. material-flow-control (WCS plan 04) consumes five:
     `LegAssigned`, `ContainerPickedUp`, `LegCompleted`
 
     and `LegFailed` for its subsystem-controller interface (WCS context map
@@ -25,6 +26,16 @@ info:
     `ROBOT_BLOCKED`) is designed for
 
     exception-management (WCS plan 05).
+
+    The four traffic-area facts (`TrafficAreaClosed`,
+    `TrafficAreaClosureReverted`, `TrafficAreaReopened`,
+    `TrafficAreaClearanceStalled`;
+
+    entity `trafficarea`, subject and key = the area id) have no consumer yet:
+    material-flow-control area restrictions are
+
+    to consume the first three and exception-management
+    `TrafficAreaClearanceStalled`.
 
 
     **Published** through a transactional outbox to
@@ -74,6 +85,10 @@ tags:
     description: Capacity facts of the whole fleet.
   - name: fleetmap
     description: Events raised by the FleetMap aggregate (traffic control).
+  - name: trafficarea
+    description: >-
+      Events raised by the AreaClosure aggregate (one traffic area closed to
+      traffic, cleared, reopened).
 defaultContentType: application/cloudevents+json
 channels:
   warehouse.amr-fleet-control.events:
@@ -86,7 +101,10 @@ channels:
         Route on the full `type`. material-flow-control (plan 04) consumes
         LegAssigned, ContainerPickedUp, LegCompleted, LegFailed and
         FleetCapacityChanged; RobotStateChanged and DeadlockDetected have no
-        consumer yet.
+        consumer yet; neither has any of the four traffic-area facts
+        (TrafficAreaClosed, TrafficAreaClosureReverted, TrafficAreaReopened,
+        TrafficAreaClearanceStalled), each with an x-no-consumer-reason naming
+        the intended consumer.
       tags:
         - name: amr-fleet-control
       message:
@@ -1269,6 +1287,652 @@ channels:
                       - M1
                     detected_at: '2026-11-20T08:06:00Z'
             messageId: amr-fleet-control-DeadlockDetected
+          - x-no-consumer-reason: >-
+              pending: material-flow-control area restrictions declare this type
+              when that change lands
+            name: TrafficAreaClosed
+            title: Traffic area closed
+            summary: The area is clear, no robot is inside and it is CLOSED to traffic.
+            description: >-
+              `type` =
+              `com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosed`;
+              subject and key = the area id, so every fact of one area keeps its
+              order on one partition. For material-flow-control (area
+              restrictions). `handoff_point_ids` are the handoff points inside
+              the area.
+            contentType: application/cloudevents+json
+            tags:
+              - name: trafficarea
+            payload:
+              allOf:
+                - type: object
+                  additionalProperties: false
+                  required:
+                    - specversion
+                    - id
+                    - source
+                    - type
+                    - subject
+                    - time
+                    - datacontenttype
+                    - dataschema
+                    - data
+                  properties:
+                    specversion:
+                      type: string
+                      const: '1.0'
+                      x-parser-schema-id: <anonymous-schema-1>
+                    id:
+                      type: string
+                      description: UUID minted once per occurrence; consumers dedupe on it.
+                      x-parser-schema-id: <anonymous-schema-2>
+                    source:
+                      type: string
+                      const: /warehouse/amr-fleet-control
+                      x-parser-schema-id: <anonymous-schema-3>
+                    type:
+                      type: string
+                      description: >-
+                        com.warehouse.wes.amr-fleet-control.<entity>.<EventName>.
+                      x-parser-schema-id: <anonymous-schema-4>
+                    subject:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-5>
+                    time:
+                      type: string
+                      format: date-time
+                      x-parser-schema-id: <anonymous-schema-6>
+                    datacontenttype:
+                      type: string
+                      const: application/json
+                      x-parser-schema-id: <anonymous-schema-7>
+                    dataschema:
+                      type: string
+                      description: >-
+                        urn:warehouse:amr-fleet-control:<events|analytics>:<EventName>:v1.
+                      x-parser-schema-id: <anonymous-schema-8>
+                    data:
+                      type: object
+                      description: The fact's payload; each message's schema pins it.
+                      x-parser-schema-id: <anonymous-schema-9>
+                  x-parser-schema-id: CloudEventEnvelope
+                - type: object
+                  required:
+                    - data
+                  properties:
+                    type:
+                      type: string
+                      const: >-
+                        com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosed
+                      x-parser-schema-id: <anonymous-schema-84>
+                    data:
+                      type: object
+                      additionalProperties: false
+                      required:
+                        - fleet_id
+                        - area_id
+                        - closure_id
+                        - map_version
+                        - handoff_point_ids
+                        - closed_at
+                      properties:
+                        fleet_id:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-85>
+                        area_id:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-86>
+                        closure_id:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-87>
+                        map_version:
+                          type: string
+                          minLength: 1
+                          description: The map version the area belongs to (e.g. v1).
+                          x-parser-schema-id: <anonymous-schema-88>
+                        handoff_point_ids:
+                          type: array
+                          items:
+                            type: string
+                            minLength: 1
+                            x-parser-schema-id: <anonymous-schema-90>
+                          description: >-
+                            The handoff points inside the area; empty when it
+                            holds none.
+                          x-parser-schema-id: <anonymous-schema-89>
+                        closed_at:
+                          type: string
+                          format: date-time
+                          x-parser-schema-id: <anonymous-schema-91>
+                      x-parser-schema-id: TrafficAreaClosed
+                  x-parser-schema-id: <anonymous-schema-83>
+              x-parser-schema-id: TrafficAreaClosedEvent
+            examples:
+              - name: hall-a
+                summary: Hall A closed once its last robot left.
+                payload:
+                  specversion: '1.0'
+                  id: a1111111-2222-4333-8444-555555555555
+                  source: /warehouse/amr-fleet-control
+                  type: >-
+                    com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosed
+                  subject: hall-a
+                  time: '2026-11-20T08:07:00Z'
+                  datacontenttype: application/json
+                  dataschema: urn:warehouse:amr-fleet-control:events:TrafficAreaClosed:v1
+                  data:
+                    fleet_id: AMR1
+                    area_id: hall-a
+                    closure_id: cl-1c2d
+                    map_version: v1
+                    handoff_point_ids:
+                      - H1
+                      - H2
+                    closed_at: '2026-11-20T08:07:00Z'
+            messageId: amr-fleet-control-TrafficAreaClosed
+          - x-no-consumer-reason: >-
+              pending: material-flow-control area restrictions declare this type
+              when that change lands
+            name: TrafficAreaClosureReverted
+            title: Traffic area closure reverted
+            summary: >-
+              A CLOSED area has a robot inside again, so it is CLEARING once
+              more.
+            description: >-
+              `type` =
+              `com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosureReverted`;
+              subject and key = the area id, so every fact of one area keeps its
+              order on one partition. For material-flow-control (area
+              restrictions). `robots_inside` is the robots physically in the
+              area when the fact was raised. `handoff_point_ids` are the handoff
+              points inside the area.
+            contentType: application/cloudevents+json
+            tags:
+              - name: trafficarea
+            payload:
+              allOf:
+                - type: object
+                  additionalProperties: false
+                  required:
+                    - specversion
+                    - id
+                    - source
+                    - type
+                    - subject
+                    - time
+                    - datacontenttype
+                    - dataschema
+                    - data
+                  properties:
+                    specversion:
+                      type: string
+                      const: '1.0'
+                      x-parser-schema-id: <anonymous-schema-1>
+                    id:
+                      type: string
+                      description: UUID minted once per occurrence; consumers dedupe on it.
+                      x-parser-schema-id: <anonymous-schema-2>
+                    source:
+                      type: string
+                      const: /warehouse/amr-fleet-control
+                      x-parser-schema-id: <anonymous-schema-3>
+                    type:
+                      type: string
+                      description: >-
+                        com.warehouse.wes.amr-fleet-control.<entity>.<EventName>.
+                      x-parser-schema-id: <anonymous-schema-4>
+                    subject:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-5>
+                    time:
+                      type: string
+                      format: date-time
+                      x-parser-schema-id: <anonymous-schema-6>
+                    datacontenttype:
+                      type: string
+                      const: application/json
+                      x-parser-schema-id: <anonymous-schema-7>
+                    dataschema:
+                      type: string
+                      description: >-
+                        urn:warehouse:amr-fleet-control:<events|analytics>:<EventName>:v1.
+                      x-parser-schema-id: <anonymous-schema-8>
+                    data:
+                      type: object
+                      description: The fact's payload; each message's schema pins it.
+                      x-parser-schema-id: <anonymous-schema-9>
+                  x-parser-schema-id: CloudEventEnvelope
+                - type: object
+                  required:
+                    - data
+                  properties:
+                    type:
+                      type: string
+                      const: >-
+                        com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosureReverted
+                      x-parser-schema-id: <anonymous-schema-93>
+                    data:
+                      type: object
+                      additionalProperties: false
+                      required:
+                        - fleet_id
+                        - area_id
+                        - closure_id
+                        - map_version
+                        - handoff_point_ids
+                        - robots_inside
+                        - reverted_at
+                      properties:
+                        fleet_id:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-94>
+                        area_id:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-95>
+                        closure_id:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-96>
+                        map_version:
+                          type: string
+                          minLength: 1
+                          description: The map version the area belongs to (e.g. v1).
+                          x-parser-schema-id: <anonymous-schema-97>
+                        handoff_point_ids:
+                          type: array
+                          items:
+                            type: string
+                            minLength: 1
+                            x-parser-schema-id: <anonymous-schema-99>
+                          description: >-
+                            The handoff points inside the area; empty when it
+                            holds none.
+                          x-parser-schema-id: <anonymous-schema-98>
+                        robots_inside:
+                          type: array
+                          items:
+                            type: object
+                            additionalProperties: false
+                            required:
+                              - manufacturer
+                              - serial_number
+                            properties:
+                              manufacturer:
+                                type: string
+                                minLength: 1
+                                x-parser-schema-id: <anonymous-schema-18>
+                              serial_number:
+                                type: string
+                                minLength: 1
+                                x-parser-schema-id: <anonymous-schema-19>
+                            x-parser-schema-id: Robot
+                          description: >-
+                            The robots physically in the area when the fact was
+                            raised; empty when none.
+                          x-parser-schema-id: <anonymous-schema-100>
+                        reverted_at:
+                          type: string
+                          format: date-time
+                          x-parser-schema-id: <anonymous-schema-101>
+                      x-parser-schema-id: TrafficAreaClosureReverted
+                  x-parser-schema-id: <anonymous-schema-92>
+              x-parser-schema-id: TrafficAreaClosureRevertedEvent
+            examples:
+              - name: hall-a
+                summary: EMU/R2 entered closed Hall A.
+                payload:
+                  specversion: '1.0'
+                  id: a2111111-2222-4333-8444-555555555555
+                  source: /warehouse/amr-fleet-control
+                  type: >-
+                    com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosureReverted
+                  subject: hall-a
+                  time: '2026-11-20T08:08:00Z'
+                  datacontenttype: application/json
+                  dataschema: >-
+                    urn:warehouse:amr-fleet-control:events:TrafficAreaClosureReverted:v1
+                  data:
+                    fleet_id: AMR1
+                    area_id: hall-a
+                    closure_id: cl-1c2d
+                    map_version: v1
+                    handoff_point_ids:
+                      - H1
+                      - H2
+                    robots_inside:
+                      - manufacturer: EMU
+                        serial_number: R2
+                    reverted_at: '2026-11-20T08:08:00Z'
+            messageId: amr-fleet-control-TrafficAreaClosureReverted
+          - x-no-consumer-reason: >-
+              pending: material-flow-control area restrictions declare this type
+              when that change lands
+            name: TrafficAreaReopened
+            title: Traffic area reopened
+            summary: >-
+              A CLEARING or CLOSED area was reopened by command; traffic is
+              allowed again.
+            description: >-
+              `type` =
+              `com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaReopened`;
+              subject and key = the area id, so every fact of one area keeps its
+              order on one partition. For material-flow-control (area
+              restrictions). `handoff_point_ids` are the handoff points inside
+              the area.
+            contentType: application/cloudevents+json
+            tags:
+              - name: trafficarea
+            payload:
+              allOf:
+                - type: object
+                  additionalProperties: false
+                  required:
+                    - specversion
+                    - id
+                    - source
+                    - type
+                    - subject
+                    - time
+                    - datacontenttype
+                    - dataschema
+                    - data
+                  properties:
+                    specversion:
+                      type: string
+                      const: '1.0'
+                      x-parser-schema-id: <anonymous-schema-1>
+                    id:
+                      type: string
+                      description: UUID minted once per occurrence; consumers dedupe on it.
+                      x-parser-schema-id: <anonymous-schema-2>
+                    source:
+                      type: string
+                      const: /warehouse/amr-fleet-control
+                      x-parser-schema-id: <anonymous-schema-3>
+                    type:
+                      type: string
+                      description: >-
+                        com.warehouse.wes.amr-fleet-control.<entity>.<EventName>.
+                      x-parser-schema-id: <anonymous-schema-4>
+                    subject:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-5>
+                    time:
+                      type: string
+                      format: date-time
+                      x-parser-schema-id: <anonymous-schema-6>
+                    datacontenttype:
+                      type: string
+                      const: application/json
+                      x-parser-schema-id: <anonymous-schema-7>
+                    dataschema:
+                      type: string
+                      description: >-
+                        urn:warehouse:amr-fleet-control:<events|analytics>:<EventName>:v1.
+                      x-parser-schema-id: <anonymous-schema-8>
+                    data:
+                      type: object
+                      description: The fact's payload; each message's schema pins it.
+                      x-parser-schema-id: <anonymous-schema-9>
+                  x-parser-schema-id: CloudEventEnvelope
+                - type: object
+                  required:
+                    - data
+                  properties:
+                    type:
+                      type: string
+                      const: >-
+                        com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaReopened
+                      x-parser-schema-id: <anonymous-schema-103>
+                    data:
+                      type: object
+                      additionalProperties: false
+                      required:
+                        - fleet_id
+                        - area_id
+                        - closure_id
+                        - map_version
+                        - handoff_point_ids
+                        - reopened_at
+                      properties:
+                        fleet_id:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-104>
+                        area_id:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-105>
+                        closure_id:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-106>
+                        map_version:
+                          type: string
+                          minLength: 1
+                          description: The map version the area belongs to (e.g. v1).
+                          x-parser-schema-id: <anonymous-schema-107>
+                        handoff_point_ids:
+                          type: array
+                          items:
+                            type: string
+                            minLength: 1
+                            x-parser-schema-id: <anonymous-schema-109>
+                          description: >-
+                            The handoff points inside the area; empty when it
+                            holds none.
+                          x-parser-schema-id: <anonymous-schema-108>
+                        reopened_at:
+                          type: string
+                          format: date-time
+                          x-parser-schema-id: <anonymous-schema-110>
+                      x-parser-schema-id: TrafficAreaReopened
+                  x-parser-schema-id: <anonymous-schema-102>
+              x-parser-schema-id: TrafficAreaReopenedEvent
+            examples:
+              - name: hall-a
+                summary: Hall A reopened by command.
+                payload:
+                  specversion: '1.0'
+                  id: a3111111-2222-4333-8444-555555555555
+                  source: /warehouse/amr-fleet-control
+                  type: >-
+                    com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaReopened
+                  subject: hall-a
+                  time: '2026-11-20T08:09:00Z'
+                  datacontenttype: application/json
+                  dataschema: >-
+                    urn:warehouse:amr-fleet-control:events:TrafficAreaReopened:v1
+                  data:
+                    fleet_id: AMR1
+                    area_id: hall-a
+                    closure_id: cl-1c2d
+                    map_version: v1
+                    handoff_point_ids:
+                      - H1
+                      - H2
+                    reopened_at: '2026-11-20T08:09:00Z'
+            messageId: amr-fleet-control-TrafficAreaReopened
+          - x-no-consumer-reason: >-
+              pending: exception-management opens a case on this type when that
+              change lands
+            name: TrafficAreaClearanceStalled
+            title: Traffic area clearance stalled
+            summary: >-
+              A CLEARING area still has robots inside after the clearance
+              timeout; published once per CLEARING period.
+            description: >-
+              `type` =
+              `com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClearanceStalled`;
+              subject and key = the area id, so every fact of one area keeps its
+              order on one partition. For exception-management. `robots_inside`
+              is the robots physically in the area when the fact was raised.
+              `handoff_point_ids` are the handoff points inside the area.
+            contentType: application/cloudevents+json
+            tags:
+              - name: trafficarea
+            payload:
+              allOf:
+                - type: object
+                  additionalProperties: false
+                  required:
+                    - specversion
+                    - id
+                    - source
+                    - type
+                    - subject
+                    - time
+                    - datacontenttype
+                    - dataschema
+                    - data
+                  properties:
+                    specversion:
+                      type: string
+                      const: '1.0'
+                      x-parser-schema-id: <anonymous-schema-1>
+                    id:
+                      type: string
+                      description: UUID minted once per occurrence; consumers dedupe on it.
+                      x-parser-schema-id: <anonymous-schema-2>
+                    source:
+                      type: string
+                      const: /warehouse/amr-fleet-control
+                      x-parser-schema-id: <anonymous-schema-3>
+                    type:
+                      type: string
+                      description: >-
+                        com.warehouse.wes.amr-fleet-control.<entity>.<EventName>.
+                      x-parser-schema-id: <anonymous-schema-4>
+                    subject:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-5>
+                    time:
+                      type: string
+                      format: date-time
+                      x-parser-schema-id: <anonymous-schema-6>
+                    datacontenttype:
+                      type: string
+                      const: application/json
+                      x-parser-schema-id: <anonymous-schema-7>
+                    dataschema:
+                      type: string
+                      description: >-
+                        urn:warehouse:amr-fleet-control:<events|analytics>:<EventName>:v1.
+                      x-parser-schema-id: <anonymous-schema-8>
+                    data:
+                      type: object
+                      description: The fact's payload; each message's schema pins it.
+                      x-parser-schema-id: <anonymous-schema-9>
+                  x-parser-schema-id: CloudEventEnvelope
+                - type: object
+                  required:
+                    - data
+                  properties:
+                    type:
+                      type: string
+                      const: >-
+                        com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClearanceStalled
+                      x-parser-schema-id: <anonymous-schema-112>
+                    data:
+                      type: object
+                      additionalProperties: false
+                      required:
+                        - fleet_id
+                        - area_id
+                        - closure_id
+                        - map_version
+                        - handoff_point_ids
+                        - robots_inside
+                        - stalled_at
+                      properties:
+                        fleet_id:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-113>
+                        area_id:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-114>
+                        closure_id:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-115>
+                        map_version:
+                          type: string
+                          minLength: 1
+                          description: The map version the area belongs to (e.g. v1).
+                          x-parser-schema-id: <anonymous-schema-116>
+                        handoff_point_ids:
+                          type: array
+                          items:
+                            type: string
+                            minLength: 1
+                            x-parser-schema-id: <anonymous-schema-118>
+                          description: >-
+                            The handoff points inside the area; empty when it
+                            holds none.
+                          x-parser-schema-id: <anonymous-schema-117>
+                        robots_inside:
+                          type: array
+                          items:
+                            type: object
+                            additionalProperties: false
+                            required:
+                              - manufacturer
+                              - serial_number
+                            properties:
+                              manufacturer:
+                                type: string
+                                minLength: 1
+                                x-parser-schema-id: <anonymous-schema-18>
+                              serial_number:
+                                type: string
+                                minLength: 1
+                                x-parser-schema-id: <anonymous-schema-19>
+                            x-parser-schema-id: Robot
+                          description: >-
+                            The robots physically in the area when the fact was
+                            raised; empty when none.
+                          x-parser-schema-id: <anonymous-schema-119>
+                        stalled_at:
+                          type: string
+                          format: date-time
+                          x-parser-schema-id: <anonymous-schema-120>
+                      x-parser-schema-id: TrafficAreaClearanceStalled
+                  x-parser-schema-id: <anonymous-schema-111>
+              x-parser-schema-id: TrafficAreaClearanceStalledEvent
+            examples:
+              - name: hall-a
+                summary: EMU/R2 is still inside Hall A after the timeout.
+                payload:
+                  specversion: '1.0'
+                  id: a4111111-2222-4333-8444-555555555555
+                  source: /warehouse/amr-fleet-control
+                  type: >-
+                    com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClearanceStalled
+                  subject: hall-a
+                  time: '2026-11-20T08:10:00Z'
+                  datacontenttype: application/json
+                  dataschema: >-
+                    urn:warehouse:amr-fleet-control:events:TrafficAreaClearanceStalled:v1
+                  data:
+                    fleet_id: AMR1
+                    area_id: hall-a
+                    closure_id: cl-1c2d
+                    map_version: v1
+                    handoff_point_ids:
+                      - H1
+                      - H2
+                    robots_inside:
+                      - manufacturer: EMU
+                        serial_number: R2
+                    stalled_at: '2026-11-20T08:10:00Z'
+            messageId: amr-fleet-control-TrafficAreaClearanceStalled
   warehouse.amr-fleet-control.analytics:
     description: >-
       The analytics twin of every integration event (same id, type and data;
@@ -2462,6 +3126,652 @@ channels:
                       - M1
                     detected_at: '2026-11-20T08:06:00Z'
             messageId: amr-fleet-control-DeadlockDetectedAnalytics
+          - x-no-consumer-reason: >-
+              pending: material-flow-control area restrictions declare this type
+              when that change lands
+            name: TrafficAreaClosed
+            title: Traffic area closed
+            summary: The area is clear, no robot is inside and it is CLOSED to traffic.
+            description: >-
+              `type` =
+              `com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosed`;
+              subject and key = the area id, so every fact of one area keeps its
+              order on one partition. For material-flow-control (area
+              restrictions). `handoff_point_ids` are the handoff points inside
+              the area.
+            contentType: application/cloudevents+json
+            tags:
+              - name: trafficarea
+            payload:
+              allOf:
+                - type: object
+                  additionalProperties: false
+                  required:
+                    - specversion
+                    - id
+                    - source
+                    - type
+                    - subject
+                    - time
+                    - datacontenttype
+                    - dataschema
+                    - data
+                  properties:
+                    specversion:
+                      type: string
+                      const: '1.0'
+                      x-parser-schema-id: <anonymous-schema-1>
+                    id:
+                      type: string
+                      description: UUID minted once per occurrence; consumers dedupe on it.
+                      x-parser-schema-id: <anonymous-schema-2>
+                    source:
+                      type: string
+                      const: /warehouse/amr-fleet-control
+                      x-parser-schema-id: <anonymous-schema-3>
+                    type:
+                      type: string
+                      description: >-
+                        com.warehouse.wes.amr-fleet-control.<entity>.<EventName>.
+                      x-parser-schema-id: <anonymous-schema-4>
+                    subject:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-5>
+                    time:
+                      type: string
+                      format: date-time
+                      x-parser-schema-id: <anonymous-schema-6>
+                    datacontenttype:
+                      type: string
+                      const: application/json
+                      x-parser-schema-id: <anonymous-schema-7>
+                    dataschema:
+                      type: string
+                      description: >-
+                        urn:warehouse:amr-fleet-control:<events|analytics>:<EventName>:v1.
+                      x-parser-schema-id: <anonymous-schema-8>
+                    data:
+                      type: object
+                      description: The fact's payload; each message's schema pins it.
+                      x-parser-schema-id: <anonymous-schema-9>
+                  x-parser-schema-id: CloudEventEnvelope
+                - type: object
+                  required:
+                    - data
+                  properties:
+                    type:
+                      type: string
+                      const: >-
+                        com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosed
+                      x-parser-schema-id: <anonymous-schema-84>
+                    data:
+                      type: object
+                      additionalProperties: false
+                      required:
+                        - fleet_id
+                        - area_id
+                        - closure_id
+                        - map_version
+                        - handoff_point_ids
+                        - closed_at
+                      properties:
+                        fleet_id:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-85>
+                        area_id:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-86>
+                        closure_id:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-87>
+                        map_version:
+                          type: string
+                          minLength: 1
+                          description: The map version the area belongs to (e.g. v1).
+                          x-parser-schema-id: <anonymous-schema-88>
+                        handoff_point_ids:
+                          type: array
+                          items:
+                            type: string
+                            minLength: 1
+                            x-parser-schema-id: <anonymous-schema-90>
+                          description: >-
+                            The handoff points inside the area; empty when it
+                            holds none.
+                          x-parser-schema-id: <anonymous-schema-89>
+                        closed_at:
+                          type: string
+                          format: date-time
+                          x-parser-schema-id: <anonymous-schema-91>
+                      x-parser-schema-id: TrafficAreaClosed
+                  x-parser-schema-id: <anonymous-schema-83>
+              x-parser-schema-id: TrafficAreaClosedEvent
+            examples:
+              - name: hall-a
+                summary: Hall A closed once its last robot left.
+                payload:
+                  specversion: '1.0'
+                  id: a1111111-2222-4333-8444-555555555555
+                  source: /warehouse/amr-fleet-control
+                  type: >-
+                    com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosed
+                  subject: hall-a
+                  time: '2026-11-20T08:07:00Z'
+                  datacontenttype: application/json
+                  dataschema: urn:warehouse:amr-fleet-control:events:TrafficAreaClosed:v1
+                  data:
+                    fleet_id: AMR1
+                    area_id: hall-a
+                    closure_id: cl-1c2d
+                    map_version: v1
+                    handoff_point_ids:
+                      - H1
+                      - H2
+                    closed_at: '2026-11-20T08:07:00Z'
+            messageId: amr-fleet-control-TrafficAreaClosedAnalytics
+          - x-no-consumer-reason: >-
+              pending: material-flow-control area restrictions declare this type
+              when that change lands
+            name: TrafficAreaClosureReverted
+            title: Traffic area closure reverted
+            summary: >-
+              A CLOSED area has a robot inside again, so it is CLEARING once
+              more.
+            description: >-
+              `type` =
+              `com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosureReverted`;
+              subject and key = the area id, so every fact of one area keeps its
+              order on one partition. For material-flow-control (area
+              restrictions). `robots_inside` is the robots physically in the
+              area when the fact was raised. `handoff_point_ids` are the handoff
+              points inside the area.
+            contentType: application/cloudevents+json
+            tags:
+              - name: trafficarea
+            payload:
+              allOf:
+                - type: object
+                  additionalProperties: false
+                  required:
+                    - specversion
+                    - id
+                    - source
+                    - type
+                    - subject
+                    - time
+                    - datacontenttype
+                    - dataschema
+                    - data
+                  properties:
+                    specversion:
+                      type: string
+                      const: '1.0'
+                      x-parser-schema-id: <anonymous-schema-1>
+                    id:
+                      type: string
+                      description: UUID minted once per occurrence; consumers dedupe on it.
+                      x-parser-schema-id: <anonymous-schema-2>
+                    source:
+                      type: string
+                      const: /warehouse/amr-fleet-control
+                      x-parser-schema-id: <anonymous-schema-3>
+                    type:
+                      type: string
+                      description: >-
+                        com.warehouse.wes.amr-fleet-control.<entity>.<EventName>.
+                      x-parser-schema-id: <anonymous-schema-4>
+                    subject:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-5>
+                    time:
+                      type: string
+                      format: date-time
+                      x-parser-schema-id: <anonymous-schema-6>
+                    datacontenttype:
+                      type: string
+                      const: application/json
+                      x-parser-schema-id: <anonymous-schema-7>
+                    dataschema:
+                      type: string
+                      description: >-
+                        urn:warehouse:amr-fleet-control:<events|analytics>:<EventName>:v1.
+                      x-parser-schema-id: <anonymous-schema-8>
+                    data:
+                      type: object
+                      description: The fact's payload; each message's schema pins it.
+                      x-parser-schema-id: <anonymous-schema-9>
+                  x-parser-schema-id: CloudEventEnvelope
+                - type: object
+                  required:
+                    - data
+                  properties:
+                    type:
+                      type: string
+                      const: >-
+                        com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosureReverted
+                      x-parser-schema-id: <anonymous-schema-93>
+                    data:
+                      type: object
+                      additionalProperties: false
+                      required:
+                        - fleet_id
+                        - area_id
+                        - closure_id
+                        - map_version
+                        - handoff_point_ids
+                        - robots_inside
+                        - reverted_at
+                      properties:
+                        fleet_id:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-94>
+                        area_id:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-95>
+                        closure_id:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-96>
+                        map_version:
+                          type: string
+                          minLength: 1
+                          description: The map version the area belongs to (e.g. v1).
+                          x-parser-schema-id: <anonymous-schema-97>
+                        handoff_point_ids:
+                          type: array
+                          items:
+                            type: string
+                            minLength: 1
+                            x-parser-schema-id: <anonymous-schema-99>
+                          description: >-
+                            The handoff points inside the area; empty when it
+                            holds none.
+                          x-parser-schema-id: <anonymous-schema-98>
+                        robots_inside:
+                          type: array
+                          items:
+                            type: object
+                            additionalProperties: false
+                            required:
+                              - manufacturer
+                              - serial_number
+                            properties:
+                              manufacturer:
+                                type: string
+                                minLength: 1
+                                x-parser-schema-id: <anonymous-schema-18>
+                              serial_number:
+                                type: string
+                                minLength: 1
+                                x-parser-schema-id: <anonymous-schema-19>
+                            x-parser-schema-id: Robot
+                          description: >-
+                            The robots physically in the area when the fact was
+                            raised; empty when none.
+                          x-parser-schema-id: <anonymous-schema-100>
+                        reverted_at:
+                          type: string
+                          format: date-time
+                          x-parser-schema-id: <anonymous-schema-101>
+                      x-parser-schema-id: TrafficAreaClosureReverted
+                  x-parser-schema-id: <anonymous-schema-92>
+              x-parser-schema-id: TrafficAreaClosureRevertedEvent
+            examples:
+              - name: hall-a
+                summary: EMU/R2 entered closed Hall A.
+                payload:
+                  specversion: '1.0'
+                  id: a2111111-2222-4333-8444-555555555555
+                  source: /warehouse/amr-fleet-control
+                  type: >-
+                    com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosureReverted
+                  subject: hall-a
+                  time: '2026-11-20T08:08:00Z'
+                  datacontenttype: application/json
+                  dataschema: >-
+                    urn:warehouse:amr-fleet-control:events:TrafficAreaClosureReverted:v1
+                  data:
+                    fleet_id: AMR1
+                    area_id: hall-a
+                    closure_id: cl-1c2d
+                    map_version: v1
+                    handoff_point_ids:
+                      - H1
+                      - H2
+                    robots_inside:
+                      - manufacturer: EMU
+                        serial_number: R2
+                    reverted_at: '2026-11-20T08:08:00Z'
+            messageId: amr-fleet-control-TrafficAreaClosureRevertedAnalytics
+          - x-no-consumer-reason: >-
+              pending: material-flow-control area restrictions declare this type
+              when that change lands
+            name: TrafficAreaReopened
+            title: Traffic area reopened
+            summary: >-
+              A CLEARING or CLOSED area was reopened by command; traffic is
+              allowed again.
+            description: >-
+              `type` =
+              `com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaReopened`;
+              subject and key = the area id, so every fact of one area keeps its
+              order on one partition. For material-flow-control (area
+              restrictions). `handoff_point_ids` are the handoff points inside
+              the area.
+            contentType: application/cloudevents+json
+            tags:
+              - name: trafficarea
+            payload:
+              allOf:
+                - type: object
+                  additionalProperties: false
+                  required:
+                    - specversion
+                    - id
+                    - source
+                    - type
+                    - subject
+                    - time
+                    - datacontenttype
+                    - dataschema
+                    - data
+                  properties:
+                    specversion:
+                      type: string
+                      const: '1.0'
+                      x-parser-schema-id: <anonymous-schema-1>
+                    id:
+                      type: string
+                      description: UUID minted once per occurrence; consumers dedupe on it.
+                      x-parser-schema-id: <anonymous-schema-2>
+                    source:
+                      type: string
+                      const: /warehouse/amr-fleet-control
+                      x-parser-schema-id: <anonymous-schema-3>
+                    type:
+                      type: string
+                      description: >-
+                        com.warehouse.wes.amr-fleet-control.<entity>.<EventName>.
+                      x-parser-schema-id: <anonymous-schema-4>
+                    subject:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-5>
+                    time:
+                      type: string
+                      format: date-time
+                      x-parser-schema-id: <anonymous-schema-6>
+                    datacontenttype:
+                      type: string
+                      const: application/json
+                      x-parser-schema-id: <anonymous-schema-7>
+                    dataschema:
+                      type: string
+                      description: >-
+                        urn:warehouse:amr-fleet-control:<events|analytics>:<EventName>:v1.
+                      x-parser-schema-id: <anonymous-schema-8>
+                    data:
+                      type: object
+                      description: The fact's payload; each message's schema pins it.
+                      x-parser-schema-id: <anonymous-schema-9>
+                  x-parser-schema-id: CloudEventEnvelope
+                - type: object
+                  required:
+                    - data
+                  properties:
+                    type:
+                      type: string
+                      const: >-
+                        com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaReopened
+                      x-parser-schema-id: <anonymous-schema-103>
+                    data:
+                      type: object
+                      additionalProperties: false
+                      required:
+                        - fleet_id
+                        - area_id
+                        - closure_id
+                        - map_version
+                        - handoff_point_ids
+                        - reopened_at
+                      properties:
+                        fleet_id:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-104>
+                        area_id:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-105>
+                        closure_id:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-106>
+                        map_version:
+                          type: string
+                          minLength: 1
+                          description: The map version the area belongs to (e.g. v1).
+                          x-parser-schema-id: <anonymous-schema-107>
+                        handoff_point_ids:
+                          type: array
+                          items:
+                            type: string
+                            minLength: 1
+                            x-parser-schema-id: <anonymous-schema-109>
+                          description: >-
+                            The handoff points inside the area; empty when it
+                            holds none.
+                          x-parser-schema-id: <anonymous-schema-108>
+                        reopened_at:
+                          type: string
+                          format: date-time
+                          x-parser-schema-id: <anonymous-schema-110>
+                      x-parser-schema-id: TrafficAreaReopened
+                  x-parser-schema-id: <anonymous-schema-102>
+              x-parser-schema-id: TrafficAreaReopenedEvent
+            examples:
+              - name: hall-a
+                summary: Hall A reopened by command.
+                payload:
+                  specversion: '1.0'
+                  id: a3111111-2222-4333-8444-555555555555
+                  source: /warehouse/amr-fleet-control
+                  type: >-
+                    com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaReopened
+                  subject: hall-a
+                  time: '2026-11-20T08:09:00Z'
+                  datacontenttype: application/json
+                  dataschema: >-
+                    urn:warehouse:amr-fleet-control:events:TrafficAreaReopened:v1
+                  data:
+                    fleet_id: AMR1
+                    area_id: hall-a
+                    closure_id: cl-1c2d
+                    map_version: v1
+                    handoff_point_ids:
+                      - H1
+                      - H2
+                    reopened_at: '2026-11-20T08:09:00Z'
+            messageId: amr-fleet-control-TrafficAreaReopenedAnalytics
+          - x-no-consumer-reason: >-
+              pending: exception-management opens a case on this type when that
+              change lands
+            name: TrafficAreaClearanceStalled
+            title: Traffic area clearance stalled
+            summary: >-
+              A CLEARING area still has robots inside after the clearance
+              timeout; published once per CLEARING period.
+            description: >-
+              `type` =
+              `com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClearanceStalled`;
+              subject and key = the area id, so every fact of one area keeps its
+              order on one partition. For exception-management. `robots_inside`
+              is the robots physically in the area when the fact was raised.
+              `handoff_point_ids` are the handoff points inside the area.
+            contentType: application/cloudevents+json
+            tags:
+              - name: trafficarea
+            payload:
+              allOf:
+                - type: object
+                  additionalProperties: false
+                  required:
+                    - specversion
+                    - id
+                    - source
+                    - type
+                    - subject
+                    - time
+                    - datacontenttype
+                    - dataschema
+                    - data
+                  properties:
+                    specversion:
+                      type: string
+                      const: '1.0'
+                      x-parser-schema-id: <anonymous-schema-1>
+                    id:
+                      type: string
+                      description: UUID minted once per occurrence; consumers dedupe on it.
+                      x-parser-schema-id: <anonymous-schema-2>
+                    source:
+                      type: string
+                      const: /warehouse/amr-fleet-control
+                      x-parser-schema-id: <anonymous-schema-3>
+                    type:
+                      type: string
+                      description: >-
+                        com.warehouse.wes.amr-fleet-control.<entity>.<EventName>.
+                      x-parser-schema-id: <anonymous-schema-4>
+                    subject:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-5>
+                    time:
+                      type: string
+                      format: date-time
+                      x-parser-schema-id: <anonymous-schema-6>
+                    datacontenttype:
+                      type: string
+                      const: application/json
+                      x-parser-schema-id: <anonymous-schema-7>
+                    dataschema:
+                      type: string
+                      description: >-
+                        urn:warehouse:amr-fleet-control:<events|analytics>:<EventName>:v1.
+                      x-parser-schema-id: <anonymous-schema-8>
+                    data:
+                      type: object
+                      description: The fact's payload; each message's schema pins it.
+                      x-parser-schema-id: <anonymous-schema-9>
+                  x-parser-schema-id: CloudEventEnvelope
+                - type: object
+                  required:
+                    - data
+                  properties:
+                    type:
+                      type: string
+                      const: >-
+                        com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClearanceStalled
+                      x-parser-schema-id: <anonymous-schema-112>
+                    data:
+                      type: object
+                      additionalProperties: false
+                      required:
+                        - fleet_id
+                        - area_id
+                        - closure_id
+                        - map_version
+                        - handoff_point_ids
+                        - robots_inside
+                        - stalled_at
+                      properties:
+                        fleet_id:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-113>
+                        area_id:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-114>
+                        closure_id:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-115>
+                        map_version:
+                          type: string
+                          minLength: 1
+                          description: The map version the area belongs to (e.g. v1).
+                          x-parser-schema-id: <anonymous-schema-116>
+                        handoff_point_ids:
+                          type: array
+                          items:
+                            type: string
+                            minLength: 1
+                            x-parser-schema-id: <anonymous-schema-118>
+                          description: >-
+                            The handoff points inside the area; empty when it
+                            holds none.
+                          x-parser-schema-id: <anonymous-schema-117>
+                        robots_inside:
+                          type: array
+                          items:
+                            type: object
+                            additionalProperties: false
+                            required:
+                              - manufacturer
+                              - serial_number
+                            properties:
+                              manufacturer:
+                                type: string
+                                minLength: 1
+                                x-parser-schema-id: <anonymous-schema-18>
+                              serial_number:
+                                type: string
+                                minLength: 1
+                                x-parser-schema-id: <anonymous-schema-19>
+                            x-parser-schema-id: Robot
+                          description: >-
+                            The robots physically in the area when the fact was
+                            raised; empty when none.
+                          x-parser-schema-id: <anonymous-schema-119>
+                        stalled_at:
+                          type: string
+                          format: date-time
+                          x-parser-schema-id: <anonymous-schema-120>
+                      x-parser-schema-id: TrafficAreaClearanceStalled
+                  x-parser-schema-id: <anonymous-schema-111>
+              x-parser-schema-id: TrafficAreaClearanceStalledEvent
+            examples:
+              - name: hall-a
+                summary: EMU/R2 is still inside Hall A after the timeout.
+                payload:
+                  specversion: '1.0'
+                  id: a4111111-2222-4333-8444-555555555555
+                  source: /warehouse/amr-fleet-control
+                  type: >-
+                    com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClearanceStalled
+                  subject: hall-a
+                  time: '2026-11-20T08:10:00Z'
+                  datacontenttype: application/json
+                  dataschema: >-
+                    urn:warehouse:amr-fleet-control:events:TrafficAreaClearanceStalled:v1
+                  data:
+                    fleet_id: AMR1
+                    area_id: hall-a
+                    closure_id: cl-1c2d
+                    map_version: v1
+                    handoff_point_ids:
+                      - H1
+                      - H2
+                    robots_inside:
+                      - manufacturer: EMU
+                        serial_number: R2
+                    stalled_at: '2026-11-20T08:10:00Z'
+            messageId: amr-fleet-control-TrafficAreaClearanceStalledAnalytics
 components:
   messages:
     LegAssigned:
@@ -3782,6 +5092,645 @@ components:
                 - M1
               detected_at: '2026-11-20T08:06:00Z'
       messageId: amr-fleet-control-DeadlockDetected
+    TrafficAreaClosed:
+      x-no-consumer-reason: >-
+        pending: material-flow-control area restrictions declare this type when
+        that change lands
+      name: TrafficAreaClosed
+      title: Traffic area closed
+      summary: The area is clear, no robot is inside and it is CLOSED to traffic.
+      description: >-
+        `type` =
+        `com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosed`;
+        subject and key = the area id, so every fact of one area keeps its order
+        on one partition. For material-flow-control (area restrictions).
+        `handoff_point_ids` are the handoff points inside the area.
+      contentType: application/cloudevents+json
+      tags:
+        - name: trafficarea
+      payload:
+        allOf:
+          - type: object
+            additionalProperties: false
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                description: UUID minted once per occurrence; consumers dedupe on it.
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                const: /warehouse/amr-fleet-control
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                description: com.warehouse.wes.amr-fleet-control.<entity>.<EventName>.
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                description: >-
+                  urn:warehouse:amr-fleet-control:<events|analytics>:<EventName>:v1.
+                x-parser-schema-id: <anonymous-schema-8>
+              data:
+                type: object
+                description: The fact's payload; each message's schema pins it.
+                x-parser-schema-id: <anonymous-schema-9>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: >-
+                  com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosed
+                x-parser-schema-id: <anonymous-schema-84>
+              data:
+                type: object
+                additionalProperties: false
+                required:
+                  - fleet_id
+                  - area_id
+                  - closure_id
+                  - map_version
+                  - handoff_point_ids
+                  - closed_at
+                properties:
+                  fleet_id:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-85>
+                  area_id:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-86>
+                  closure_id:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-87>
+                  map_version:
+                    type: string
+                    minLength: 1
+                    description: The map version the area belongs to (e.g. v1).
+                    x-parser-schema-id: <anonymous-schema-88>
+                  handoff_point_ids:
+                    type: array
+                    items:
+                      type: string
+                      minLength: 1
+                      x-parser-schema-id: <anonymous-schema-90>
+                    description: >-
+                      The handoff points inside the area; empty when it holds
+                      none.
+                    x-parser-schema-id: <anonymous-schema-89>
+                  closed_at:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-91>
+                x-parser-schema-id: TrafficAreaClosed
+            x-parser-schema-id: <anonymous-schema-83>
+        x-parser-schema-id: TrafficAreaClosedEvent
+      examples:
+        - name: hall-a
+          summary: Hall A closed once its last robot left.
+          payload:
+            specversion: '1.0'
+            id: a1111111-2222-4333-8444-555555555555
+            source: /warehouse/amr-fleet-control
+            type: com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosed
+            subject: hall-a
+            time: '2026-11-20T08:07:00Z'
+            datacontenttype: application/json
+            dataschema: urn:warehouse:amr-fleet-control:events:TrafficAreaClosed:v1
+            data:
+              fleet_id: AMR1
+              area_id: hall-a
+              closure_id: cl-1c2d
+              map_version: v1
+              handoff_point_ids:
+                - H1
+                - H2
+              closed_at: '2026-11-20T08:07:00Z'
+      messageId: amr-fleet-control-TrafficAreaClosed
+    TrafficAreaClosureReverted:
+      x-no-consumer-reason: >-
+        pending: material-flow-control area restrictions declare this type when
+        that change lands
+      name: TrafficAreaClosureReverted
+      title: Traffic area closure reverted
+      summary: A CLOSED area has a robot inside again, so it is CLEARING once more.
+      description: >-
+        `type` =
+        `com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosureReverted`;
+        subject and key = the area id, so every fact of one area keeps its order
+        on one partition. For material-flow-control (area restrictions).
+        `robots_inside` is the robots physically in the area when the fact was
+        raised. `handoff_point_ids` are the handoff points inside the area.
+      contentType: application/cloudevents+json
+      tags:
+        - name: trafficarea
+      payload:
+        allOf:
+          - type: object
+            additionalProperties: false
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                description: UUID minted once per occurrence; consumers dedupe on it.
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                const: /warehouse/amr-fleet-control
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                description: com.warehouse.wes.amr-fleet-control.<entity>.<EventName>.
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                description: >-
+                  urn:warehouse:amr-fleet-control:<events|analytics>:<EventName>:v1.
+                x-parser-schema-id: <anonymous-schema-8>
+              data:
+                type: object
+                description: The fact's payload; each message's schema pins it.
+                x-parser-schema-id: <anonymous-schema-9>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: >-
+                  com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosureReverted
+                x-parser-schema-id: <anonymous-schema-93>
+              data:
+                type: object
+                additionalProperties: false
+                required:
+                  - fleet_id
+                  - area_id
+                  - closure_id
+                  - map_version
+                  - handoff_point_ids
+                  - robots_inside
+                  - reverted_at
+                properties:
+                  fleet_id:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-94>
+                  area_id:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-95>
+                  closure_id:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-96>
+                  map_version:
+                    type: string
+                    minLength: 1
+                    description: The map version the area belongs to (e.g. v1).
+                    x-parser-schema-id: <anonymous-schema-97>
+                  handoff_point_ids:
+                    type: array
+                    items:
+                      type: string
+                      minLength: 1
+                      x-parser-schema-id: <anonymous-schema-99>
+                    description: >-
+                      The handoff points inside the area; empty when it holds
+                      none.
+                    x-parser-schema-id: <anonymous-schema-98>
+                  robots_inside:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required:
+                        - manufacturer
+                        - serial_number
+                      properties:
+                        manufacturer:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-18>
+                        serial_number:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-19>
+                      x-parser-schema-id: Robot
+                    description: >-
+                      The robots physically in the area when the fact was
+                      raised; empty when none.
+                    x-parser-schema-id: <anonymous-schema-100>
+                  reverted_at:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-101>
+                x-parser-schema-id: TrafficAreaClosureReverted
+            x-parser-schema-id: <anonymous-schema-92>
+        x-parser-schema-id: TrafficAreaClosureRevertedEvent
+      examples:
+        - name: hall-a
+          summary: EMU/R2 entered closed Hall A.
+          payload:
+            specversion: '1.0'
+            id: a2111111-2222-4333-8444-555555555555
+            source: /warehouse/amr-fleet-control
+            type: >-
+              com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosureReverted
+            subject: hall-a
+            time: '2026-11-20T08:08:00Z'
+            datacontenttype: application/json
+            dataschema: >-
+              urn:warehouse:amr-fleet-control:events:TrafficAreaClosureReverted:v1
+            data:
+              fleet_id: AMR1
+              area_id: hall-a
+              closure_id: cl-1c2d
+              map_version: v1
+              handoff_point_ids:
+                - H1
+                - H2
+              robots_inside:
+                - manufacturer: EMU
+                  serial_number: R2
+              reverted_at: '2026-11-20T08:08:00Z'
+      messageId: amr-fleet-control-TrafficAreaClosureReverted
+    TrafficAreaReopened:
+      x-no-consumer-reason: >-
+        pending: material-flow-control area restrictions declare this type when
+        that change lands
+      name: TrafficAreaReopened
+      title: Traffic area reopened
+      summary: >-
+        A CLEARING or CLOSED area was reopened by command; traffic is allowed
+        again.
+      description: >-
+        `type` =
+        `com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaReopened`;
+        subject and key = the area id, so every fact of one area keeps its order
+        on one partition. For material-flow-control (area restrictions).
+        `handoff_point_ids` are the handoff points inside the area.
+      contentType: application/cloudevents+json
+      tags:
+        - name: trafficarea
+      payload:
+        allOf:
+          - type: object
+            additionalProperties: false
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                description: UUID minted once per occurrence; consumers dedupe on it.
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                const: /warehouse/amr-fleet-control
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                description: com.warehouse.wes.amr-fleet-control.<entity>.<EventName>.
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                description: >-
+                  urn:warehouse:amr-fleet-control:<events|analytics>:<EventName>:v1.
+                x-parser-schema-id: <anonymous-schema-8>
+              data:
+                type: object
+                description: The fact's payload; each message's schema pins it.
+                x-parser-schema-id: <anonymous-schema-9>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: >-
+                  com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaReopened
+                x-parser-schema-id: <anonymous-schema-103>
+              data:
+                type: object
+                additionalProperties: false
+                required:
+                  - fleet_id
+                  - area_id
+                  - closure_id
+                  - map_version
+                  - handoff_point_ids
+                  - reopened_at
+                properties:
+                  fleet_id:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-104>
+                  area_id:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-105>
+                  closure_id:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-106>
+                  map_version:
+                    type: string
+                    minLength: 1
+                    description: The map version the area belongs to (e.g. v1).
+                    x-parser-schema-id: <anonymous-schema-107>
+                  handoff_point_ids:
+                    type: array
+                    items:
+                      type: string
+                      minLength: 1
+                      x-parser-schema-id: <anonymous-schema-109>
+                    description: >-
+                      The handoff points inside the area; empty when it holds
+                      none.
+                    x-parser-schema-id: <anonymous-schema-108>
+                  reopened_at:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-110>
+                x-parser-schema-id: TrafficAreaReopened
+            x-parser-schema-id: <anonymous-schema-102>
+        x-parser-schema-id: TrafficAreaReopenedEvent
+      examples:
+        - name: hall-a
+          summary: Hall A reopened by command.
+          payload:
+            specversion: '1.0'
+            id: a3111111-2222-4333-8444-555555555555
+            source: /warehouse/amr-fleet-control
+            type: >-
+              com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaReopened
+            subject: hall-a
+            time: '2026-11-20T08:09:00Z'
+            datacontenttype: application/json
+            dataschema: urn:warehouse:amr-fleet-control:events:TrafficAreaReopened:v1
+            data:
+              fleet_id: AMR1
+              area_id: hall-a
+              closure_id: cl-1c2d
+              map_version: v1
+              handoff_point_ids:
+                - H1
+                - H2
+              reopened_at: '2026-11-20T08:09:00Z'
+      messageId: amr-fleet-control-TrafficAreaReopened
+    TrafficAreaClearanceStalled:
+      x-no-consumer-reason: >-
+        pending: exception-management opens a case on this type when that change
+        lands
+      name: TrafficAreaClearanceStalled
+      title: Traffic area clearance stalled
+      summary: >-
+        A CLEARING area still has robots inside after the clearance timeout;
+        published once per CLEARING period.
+      description: >-
+        `type` =
+        `com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClearanceStalled`;
+        subject and key = the area id, so every fact of one area keeps its order
+        on one partition. For exception-management. `robots_inside` is the
+        robots physically in the area when the fact was raised.
+        `handoff_point_ids` are the handoff points inside the area.
+      contentType: application/cloudevents+json
+      tags:
+        - name: trafficarea
+      payload:
+        allOf:
+          - type: object
+            additionalProperties: false
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                description: UUID minted once per occurrence; consumers dedupe on it.
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                const: /warehouse/amr-fleet-control
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                description: com.warehouse.wes.amr-fleet-control.<entity>.<EventName>.
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                description: >-
+                  urn:warehouse:amr-fleet-control:<events|analytics>:<EventName>:v1.
+                x-parser-schema-id: <anonymous-schema-8>
+              data:
+                type: object
+                description: The fact's payload; each message's schema pins it.
+                x-parser-schema-id: <anonymous-schema-9>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: >-
+                  com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClearanceStalled
+                x-parser-schema-id: <anonymous-schema-112>
+              data:
+                type: object
+                additionalProperties: false
+                required:
+                  - fleet_id
+                  - area_id
+                  - closure_id
+                  - map_version
+                  - handoff_point_ids
+                  - robots_inside
+                  - stalled_at
+                properties:
+                  fleet_id:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-113>
+                  area_id:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-114>
+                  closure_id:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-115>
+                  map_version:
+                    type: string
+                    minLength: 1
+                    description: The map version the area belongs to (e.g. v1).
+                    x-parser-schema-id: <anonymous-schema-116>
+                  handoff_point_ids:
+                    type: array
+                    items:
+                      type: string
+                      minLength: 1
+                      x-parser-schema-id: <anonymous-schema-118>
+                    description: >-
+                      The handoff points inside the area; empty when it holds
+                      none.
+                    x-parser-schema-id: <anonymous-schema-117>
+                  robots_inside:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required:
+                        - manufacturer
+                        - serial_number
+                      properties:
+                        manufacturer:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-18>
+                        serial_number:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-19>
+                      x-parser-schema-id: Robot
+                    description: >-
+                      The robots physically in the area when the fact was
+                      raised; empty when none.
+                    x-parser-schema-id: <anonymous-schema-119>
+                  stalled_at:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-120>
+                x-parser-schema-id: TrafficAreaClearanceStalled
+            x-parser-schema-id: <anonymous-schema-111>
+        x-parser-schema-id: TrafficAreaClearanceStalledEvent
+      examples:
+        - name: hall-a
+          summary: EMU/R2 is still inside Hall A after the timeout.
+          payload:
+            specversion: '1.0'
+            id: a4111111-2222-4333-8444-555555555555
+            source: /warehouse/amr-fleet-control
+            type: >-
+              com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClearanceStalled
+            subject: hall-a
+            time: '2026-11-20T08:10:00Z'
+            datacontenttype: application/json
+            dataschema: >-
+              urn:warehouse:amr-fleet-control:events:TrafficAreaClearanceStalled:v1
+            data:
+              fleet_id: AMR1
+              area_id: hall-a
+              closure_id: cl-1c2d
+              map_version: v1
+              handoff_point_ids:
+                - H1
+                - H2
+              robots_inside:
+                - manufacturer: EMU
+                  serial_number: R2
+              stalled_at: '2026-11-20T08:10:00Z'
+      messageId: amr-fleet-control-TrafficAreaClearanceStalled
     ContainerPickedUpAnalytics:
       name: ContainerPickedUp
       title: Container picked up
@@ -4776,6 +6725,645 @@ components:
                 - M1
               detected_at: '2026-11-20T08:06:00Z'
       messageId: amr-fleet-control-DeadlockDetectedAnalytics
+    TrafficAreaClosedAnalytics:
+      x-no-consumer-reason: >-
+        pending: material-flow-control area restrictions declare this type when
+        that change lands
+      name: TrafficAreaClosed
+      title: Traffic area closed
+      summary: The area is clear, no robot is inside and it is CLOSED to traffic.
+      description: >-
+        `type` =
+        `com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosed`;
+        subject and key = the area id, so every fact of one area keeps its order
+        on one partition. For material-flow-control (area restrictions).
+        `handoff_point_ids` are the handoff points inside the area.
+      contentType: application/cloudevents+json
+      tags:
+        - name: trafficarea
+      payload:
+        allOf:
+          - type: object
+            additionalProperties: false
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                description: UUID minted once per occurrence; consumers dedupe on it.
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                const: /warehouse/amr-fleet-control
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                description: com.warehouse.wes.amr-fleet-control.<entity>.<EventName>.
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                description: >-
+                  urn:warehouse:amr-fleet-control:<events|analytics>:<EventName>:v1.
+                x-parser-schema-id: <anonymous-schema-8>
+              data:
+                type: object
+                description: The fact's payload; each message's schema pins it.
+                x-parser-schema-id: <anonymous-schema-9>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: >-
+                  com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosed
+                x-parser-schema-id: <anonymous-schema-84>
+              data:
+                type: object
+                additionalProperties: false
+                required:
+                  - fleet_id
+                  - area_id
+                  - closure_id
+                  - map_version
+                  - handoff_point_ids
+                  - closed_at
+                properties:
+                  fleet_id:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-85>
+                  area_id:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-86>
+                  closure_id:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-87>
+                  map_version:
+                    type: string
+                    minLength: 1
+                    description: The map version the area belongs to (e.g. v1).
+                    x-parser-schema-id: <anonymous-schema-88>
+                  handoff_point_ids:
+                    type: array
+                    items:
+                      type: string
+                      minLength: 1
+                      x-parser-schema-id: <anonymous-schema-90>
+                    description: >-
+                      The handoff points inside the area; empty when it holds
+                      none.
+                    x-parser-schema-id: <anonymous-schema-89>
+                  closed_at:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-91>
+                x-parser-schema-id: TrafficAreaClosed
+            x-parser-schema-id: <anonymous-schema-83>
+        x-parser-schema-id: TrafficAreaClosedEvent
+      examples:
+        - name: hall-a
+          summary: Hall A closed once its last robot left.
+          payload:
+            specversion: '1.0'
+            id: a1111111-2222-4333-8444-555555555555
+            source: /warehouse/amr-fleet-control
+            type: com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosed
+            subject: hall-a
+            time: '2026-11-20T08:07:00Z'
+            datacontenttype: application/json
+            dataschema: urn:warehouse:amr-fleet-control:events:TrafficAreaClosed:v1
+            data:
+              fleet_id: AMR1
+              area_id: hall-a
+              closure_id: cl-1c2d
+              map_version: v1
+              handoff_point_ids:
+                - H1
+                - H2
+              closed_at: '2026-11-20T08:07:00Z'
+      messageId: amr-fleet-control-TrafficAreaClosedAnalytics
+    TrafficAreaClosureRevertedAnalytics:
+      x-no-consumer-reason: >-
+        pending: material-flow-control area restrictions declare this type when
+        that change lands
+      name: TrafficAreaClosureReverted
+      title: Traffic area closure reverted
+      summary: A CLOSED area has a robot inside again, so it is CLEARING once more.
+      description: >-
+        `type` =
+        `com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosureReverted`;
+        subject and key = the area id, so every fact of one area keeps its order
+        on one partition. For material-flow-control (area restrictions).
+        `robots_inside` is the robots physically in the area when the fact was
+        raised. `handoff_point_ids` are the handoff points inside the area.
+      contentType: application/cloudevents+json
+      tags:
+        - name: trafficarea
+      payload:
+        allOf:
+          - type: object
+            additionalProperties: false
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                description: UUID minted once per occurrence; consumers dedupe on it.
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                const: /warehouse/amr-fleet-control
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                description: com.warehouse.wes.amr-fleet-control.<entity>.<EventName>.
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                description: >-
+                  urn:warehouse:amr-fleet-control:<events|analytics>:<EventName>:v1.
+                x-parser-schema-id: <anonymous-schema-8>
+              data:
+                type: object
+                description: The fact's payload; each message's schema pins it.
+                x-parser-schema-id: <anonymous-schema-9>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: >-
+                  com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosureReverted
+                x-parser-schema-id: <anonymous-schema-93>
+              data:
+                type: object
+                additionalProperties: false
+                required:
+                  - fleet_id
+                  - area_id
+                  - closure_id
+                  - map_version
+                  - handoff_point_ids
+                  - robots_inside
+                  - reverted_at
+                properties:
+                  fleet_id:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-94>
+                  area_id:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-95>
+                  closure_id:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-96>
+                  map_version:
+                    type: string
+                    minLength: 1
+                    description: The map version the area belongs to (e.g. v1).
+                    x-parser-schema-id: <anonymous-schema-97>
+                  handoff_point_ids:
+                    type: array
+                    items:
+                      type: string
+                      minLength: 1
+                      x-parser-schema-id: <anonymous-schema-99>
+                    description: >-
+                      The handoff points inside the area; empty when it holds
+                      none.
+                    x-parser-schema-id: <anonymous-schema-98>
+                  robots_inside:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required:
+                        - manufacturer
+                        - serial_number
+                      properties:
+                        manufacturer:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-18>
+                        serial_number:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-19>
+                      x-parser-schema-id: Robot
+                    description: >-
+                      The robots physically in the area when the fact was
+                      raised; empty when none.
+                    x-parser-schema-id: <anonymous-schema-100>
+                  reverted_at:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-101>
+                x-parser-schema-id: TrafficAreaClosureReverted
+            x-parser-schema-id: <anonymous-schema-92>
+        x-parser-schema-id: TrafficAreaClosureRevertedEvent
+      examples:
+        - name: hall-a
+          summary: EMU/R2 entered closed Hall A.
+          payload:
+            specversion: '1.0'
+            id: a2111111-2222-4333-8444-555555555555
+            source: /warehouse/amr-fleet-control
+            type: >-
+              com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosureReverted
+            subject: hall-a
+            time: '2026-11-20T08:08:00Z'
+            datacontenttype: application/json
+            dataschema: >-
+              urn:warehouse:amr-fleet-control:events:TrafficAreaClosureReverted:v1
+            data:
+              fleet_id: AMR1
+              area_id: hall-a
+              closure_id: cl-1c2d
+              map_version: v1
+              handoff_point_ids:
+                - H1
+                - H2
+              robots_inside:
+                - manufacturer: EMU
+                  serial_number: R2
+              reverted_at: '2026-11-20T08:08:00Z'
+      messageId: amr-fleet-control-TrafficAreaClosureRevertedAnalytics
+    TrafficAreaReopenedAnalytics:
+      x-no-consumer-reason: >-
+        pending: material-flow-control area restrictions declare this type when
+        that change lands
+      name: TrafficAreaReopened
+      title: Traffic area reopened
+      summary: >-
+        A CLEARING or CLOSED area was reopened by command; traffic is allowed
+        again.
+      description: >-
+        `type` =
+        `com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaReopened`;
+        subject and key = the area id, so every fact of one area keeps its order
+        on one partition. For material-flow-control (area restrictions).
+        `handoff_point_ids` are the handoff points inside the area.
+      contentType: application/cloudevents+json
+      tags:
+        - name: trafficarea
+      payload:
+        allOf:
+          - type: object
+            additionalProperties: false
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                description: UUID minted once per occurrence; consumers dedupe on it.
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                const: /warehouse/amr-fleet-control
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                description: com.warehouse.wes.amr-fleet-control.<entity>.<EventName>.
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                description: >-
+                  urn:warehouse:amr-fleet-control:<events|analytics>:<EventName>:v1.
+                x-parser-schema-id: <anonymous-schema-8>
+              data:
+                type: object
+                description: The fact's payload; each message's schema pins it.
+                x-parser-schema-id: <anonymous-schema-9>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: >-
+                  com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaReopened
+                x-parser-schema-id: <anonymous-schema-103>
+              data:
+                type: object
+                additionalProperties: false
+                required:
+                  - fleet_id
+                  - area_id
+                  - closure_id
+                  - map_version
+                  - handoff_point_ids
+                  - reopened_at
+                properties:
+                  fleet_id:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-104>
+                  area_id:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-105>
+                  closure_id:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-106>
+                  map_version:
+                    type: string
+                    minLength: 1
+                    description: The map version the area belongs to (e.g. v1).
+                    x-parser-schema-id: <anonymous-schema-107>
+                  handoff_point_ids:
+                    type: array
+                    items:
+                      type: string
+                      minLength: 1
+                      x-parser-schema-id: <anonymous-schema-109>
+                    description: >-
+                      The handoff points inside the area; empty when it holds
+                      none.
+                    x-parser-schema-id: <anonymous-schema-108>
+                  reopened_at:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-110>
+                x-parser-schema-id: TrafficAreaReopened
+            x-parser-schema-id: <anonymous-schema-102>
+        x-parser-schema-id: TrafficAreaReopenedEvent
+      examples:
+        - name: hall-a
+          summary: Hall A reopened by command.
+          payload:
+            specversion: '1.0'
+            id: a3111111-2222-4333-8444-555555555555
+            source: /warehouse/amr-fleet-control
+            type: >-
+              com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaReopened
+            subject: hall-a
+            time: '2026-11-20T08:09:00Z'
+            datacontenttype: application/json
+            dataschema: urn:warehouse:amr-fleet-control:events:TrafficAreaReopened:v1
+            data:
+              fleet_id: AMR1
+              area_id: hall-a
+              closure_id: cl-1c2d
+              map_version: v1
+              handoff_point_ids:
+                - H1
+                - H2
+              reopened_at: '2026-11-20T08:09:00Z'
+      messageId: amr-fleet-control-TrafficAreaReopenedAnalytics
+    TrafficAreaClearanceStalledAnalytics:
+      x-no-consumer-reason: >-
+        pending: exception-management opens a case on this type when that change
+        lands
+      name: TrafficAreaClearanceStalled
+      title: Traffic area clearance stalled
+      summary: >-
+        A CLEARING area still has robots inside after the clearance timeout;
+        published once per CLEARING period.
+      description: >-
+        `type` =
+        `com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClearanceStalled`;
+        subject and key = the area id, so every fact of one area keeps its order
+        on one partition. For exception-management. `robots_inside` is the
+        robots physically in the area when the fact was raised.
+        `handoff_point_ids` are the handoff points inside the area.
+      contentType: application/cloudevents+json
+      tags:
+        - name: trafficarea
+      payload:
+        allOf:
+          - type: object
+            additionalProperties: false
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                description: UUID minted once per occurrence; consumers dedupe on it.
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                const: /warehouse/amr-fleet-control
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                description: com.warehouse.wes.amr-fleet-control.<entity>.<EventName>.
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                description: >-
+                  urn:warehouse:amr-fleet-control:<events|analytics>:<EventName>:v1.
+                x-parser-schema-id: <anonymous-schema-8>
+              data:
+                type: object
+                description: The fact's payload; each message's schema pins it.
+                x-parser-schema-id: <anonymous-schema-9>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: >-
+                  com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClearanceStalled
+                x-parser-schema-id: <anonymous-schema-112>
+              data:
+                type: object
+                additionalProperties: false
+                required:
+                  - fleet_id
+                  - area_id
+                  - closure_id
+                  - map_version
+                  - handoff_point_ids
+                  - robots_inside
+                  - stalled_at
+                properties:
+                  fleet_id:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-113>
+                  area_id:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-114>
+                  closure_id:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-115>
+                  map_version:
+                    type: string
+                    minLength: 1
+                    description: The map version the area belongs to (e.g. v1).
+                    x-parser-schema-id: <anonymous-schema-116>
+                  handoff_point_ids:
+                    type: array
+                    items:
+                      type: string
+                      minLength: 1
+                      x-parser-schema-id: <anonymous-schema-118>
+                    description: >-
+                      The handoff points inside the area; empty when it holds
+                      none.
+                    x-parser-schema-id: <anonymous-schema-117>
+                  robots_inside:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required:
+                        - manufacturer
+                        - serial_number
+                      properties:
+                        manufacturer:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-18>
+                        serial_number:
+                          type: string
+                          minLength: 1
+                          x-parser-schema-id: <anonymous-schema-19>
+                      x-parser-schema-id: Robot
+                    description: >-
+                      The robots physically in the area when the fact was
+                      raised; empty when none.
+                    x-parser-schema-id: <anonymous-schema-119>
+                  stalled_at:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-120>
+                x-parser-schema-id: TrafficAreaClearanceStalled
+            x-parser-schema-id: <anonymous-schema-111>
+        x-parser-schema-id: TrafficAreaClearanceStalledEvent
+      examples:
+        - name: hall-a
+          summary: EMU/R2 is still inside Hall A after the timeout.
+          payload:
+            specversion: '1.0'
+            id: a4111111-2222-4333-8444-555555555555
+            source: /warehouse/amr-fleet-control
+            type: >-
+              com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClearanceStalled
+            subject: hall-a
+            time: '2026-11-20T08:10:00Z'
+            datacontenttype: application/json
+            dataschema: >-
+              urn:warehouse:amr-fleet-control:events:TrafficAreaClearanceStalled:v1
+            data:
+              fleet_id: AMR1
+              area_id: hall-a
+              closure_id: cl-1c2d
+              map_version: v1
+              handoff_point_ids:
+                - H1
+                - H2
+              robots_inside:
+                - manufacturer: EMU
+                  serial_number: R2
+              stalled_at: '2026-11-20T08:10:00Z'
+      messageId: amr-fleet-control-TrafficAreaClearanceStalledAnalytics
   schemas:
     CloudEventEnvelope:
       type: object
@@ -5729,6 +8317,476 @@ components:
               x-parser-schema-id: DeadlockDetected
           x-parser-schema-id: <anonymous-schema-75>
       x-parser-schema-id: DeadlockDetectedEvent
+    TrafficAreaClosedEvent:
+      allOf:
+        - type: object
+          additionalProperties: false
+          required:
+            - specversion
+            - id
+            - source
+            - type
+            - subject
+            - time
+            - datacontenttype
+            - dataschema
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-1>
+            id:
+              type: string
+              description: UUID minted once per occurrence; consumers dedupe on it.
+              x-parser-schema-id: <anonymous-schema-2>
+            source:
+              type: string
+              const: /warehouse/amr-fleet-control
+              x-parser-schema-id: <anonymous-schema-3>
+            type:
+              type: string
+              description: com.warehouse.wes.amr-fleet-control.<entity>.<EventName>.
+              x-parser-schema-id: <anonymous-schema-4>
+            subject:
+              type: string
+              x-parser-schema-id: <anonymous-schema-5>
+            time:
+              type: string
+              format: date-time
+              x-parser-schema-id: <anonymous-schema-6>
+            datacontenttype:
+              type: string
+              const: application/json
+              x-parser-schema-id: <anonymous-schema-7>
+            dataschema:
+              type: string
+              description: >-
+                urn:warehouse:amr-fleet-control:<events|analytics>:<EventName>:v1.
+              x-parser-schema-id: <anonymous-schema-8>
+            data:
+              type: object
+              description: The fact's payload; each message's schema pins it.
+              x-parser-schema-id: <anonymous-schema-9>
+          x-parser-schema-id: CloudEventEnvelope
+        - type: object
+          required:
+            - data
+          properties:
+            type:
+              type: string
+              const: >-
+                com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosed
+              x-parser-schema-id: <anonymous-schema-84>
+            data:
+              type: object
+              additionalProperties: false
+              required:
+                - fleet_id
+                - area_id
+                - closure_id
+                - map_version
+                - handoff_point_ids
+                - closed_at
+              properties:
+                fleet_id:
+                  type: string
+                  minLength: 1
+                  x-parser-schema-id: <anonymous-schema-85>
+                area_id:
+                  type: string
+                  minLength: 1
+                  x-parser-schema-id: <anonymous-schema-86>
+                closure_id:
+                  type: string
+                  minLength: 1
+                  x-parser-schema-id: <anonymous-schema-87>
+                map_version:
+                  type: string
+                  minLength: 1
+                  description: The map version the area belongs to (e.g. v1).
+                  x-parser-schema-id: <anonymous-schema-88>
+                handoff_point_ids:
+                  type: array
+                  items:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-90>
+                  description: >-
+                    The handoff points inside the area; empty when it holds
+                    none.
+                  x-parser-schema-id: <anonymous-schema-89>
+                closed_at:
+                  type: string
+                  format: date-time
+                  x-parser-schema-id: <anonymous-schema-91>
+              x-parser-schema-id: TrafficAreaClosed
+          x-parser-schema-id: <anonymous-schema-83>
+      x-parser-schema-id: TrafficAreaClosedEvent
+    TrafficAreaClosureRevertedEvent:
+      allOf:
+        - type: object
+          additionalProperties: false
+          required:
+            - specversion
+            - id
+            - source
+            - type
+            - subject
+            - time
+            - datacontenttype
+            - dataschema
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-1>
+            id:
+              type: string
+              description: UUID minted once per occurrence; consumers dedupe on it.
+              x-parser-schema-id: <anonymous-schema-2>
+            source:
+              type: string
+              const: /warehouse/amr-fleet-control
+              x-parser-schema-id: <anonymous-schema-3>
+            type:
+              type: string
+              description: com.warehouse.wes.amr-fleet-control.<entity>.<EventName>.
+              x-parser-schema-id: <anonymous-schema-4>
+            subject:
+              type: string
+              x-parser-schema-id: <anonymous-schema-5>
+            time:
+              type: string
+              format: date-time
+              x-parser-schema-id: <anonymous-schema-6>
+            datacontenttype:
+              type: string
+              const: application/json
+              x-parser-schema-id: <anonymous-schema-7>
+            dataschema:
+              type: string
+              description: >-
+                urn:warehouse:amr-fleet-control:<events|analytics>:<EventName>:v1.
+              x-parser-schema-id: <anonymous-schema-8>
+            data:
+              type: object
+              description: The fact's payload; each message's schema pins it.
+              x-parser-schema-id: <anonymous-schema-9>
+          x-parser-schema-id: CloudEventEnvelope
+        - type: object
+          required:
+            - data
+          properties:
+            type:
+              type: string
+              const: >-
+                com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClosureReverted
+              x-parser-schema-id: <anonymous-schema-93>
+            data:
+              type: object
+              additionalProperties: false
+              required:
+                - fleet_id
+                - area_id
+                - closure_id
+                - map_version
+                - handoff_point_ids
+                - robots_inside
+                - reverted_at
+              properties:
+                fleet_id:
+                  type: string
+                  minLength: 1
+                  x-parser-schema-id: <anonymous-schema-94>
+                area_id:
+                  type: string
+                  minLength: 1
+                  x-parser-schema-id: <anonymous-schema-95>
+                closure_id:
+                  type: string
+                  minLength: 1
+                  x-parser-schema-id: <anonymous-schema-96>
+                map_version:
+                  type: string
+                  minLength: 1
+                  description: The map version the area belongs to (e.g. v1).
+                  x-parser-schema-id: <anonymous-schema-97>
+                handoff_point_ids:
+                  type: array
+                  items:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-99>
+                  description: >-
+                    The handoff points inside the area; empty when it holds
+                    none.
+                  x-parser-schema-id: <anonymous-schema-98>
+                robots_inside:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required:
+                      - manufacturer
+                      - serial_number
+                    properties:
+                      manufacturer:
+                        type: string
+                        minLength: 1
+                        x-parser-schema-id: <anonymous-schema-18>
+                      serial_number:
+                        type: string
+                        minLength: 1
+                        x-parser-schema-id: <anonymous-schema-19>
+                    x-parser-schema-id: Robot
+                  description: >-
+                    The robots physically in the area when the fact was raised;
+                    empty when none.
+                  x-parser-schema-id: <anonymous-schema-100>
+                reverted_at:
+                  type: string
+                  format: date-time
+                  x-parser-schema-id: <anonymous-schema-101>
+              x-parser-schema-id: TrafficAreaClosureReverted
+          x-parser-schema-id: <anonymous-schema-92>
+      x-parser-schema-id: TrafficAreaClosureRevertedEvent
+    TrafficAreaReopenedEvent:
+      allOf:
+        - type: object
+          additionalProperties: false
+          required:
+            - specversion
+            - id
+            - source
+            - type
+            - subject
+            - time
+            - datacontenttype
+            - dataschema
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-1>
+            id:
+              type: string
+              description: UUID minted once per occurrence; consumers dedupe on it.
+              x-parser-schema-id: <anonymous-schema-2>
+            source:
+              type: string
+              const: /warehouse/amr-fleet-control
+              x-parser-schema-id: <anonymous-schema-3>
+            type:
+              type: string
+              description: com.warehouse.wes.amr-fleet-control.<entity>.<EventName>.
+              x-parser-schema-id: <anonymous-schema-4>
+            subject:
+              type: string
+              x-parser-schema-id: <anonymous-schema-5>
+            time:
+              type: string
+              format: date-time
+              x-parser-schema-id: <anonymous-schema-6>
+            datacontenttype:
+              type: string
+              const: application/json
+              x-parser-schema-id: <anonymous-schema-7>
+            dataschema:
+              type: string
+              description: >-
+                urn:warehouse:amr-fleet-control:<events|analytics>:<EventName>:v1.
+              x-parser-schema-id: <anonymous-schema-8>
+            data:
+              type: object
+              description: The fact's payload; each message's schema pins it.
+              x-parser-schema-id: <anonymous-schema-9>
+          x-parser-schema-id: CloudEventEnvelope
+        - type: object
+          required:
+            - data
+          properties:
+            type:
+              type: string
+              const: >-
+                com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaReopened
+              x-parser-schema-id: <anonymous-schema-103>
+            data:
+              type: object
+              additionalProperties: false
+              required:
+                - fleet_id
+                - area_id
+                - closure_id
+                - map_version
+                - handoff_point_ids
+                - reopened_at
+              properties:
+                fleet_id:
+                  type: string
+                  minLength: 1
+                  x-parser-schema-id: <anonymous-schema-104>
+                area_id:
+                  type: string
+                  minLength: 1
+                  x-parser-schema-id: <anonymous-schema-105>
+                closure_id:
+                  type: string
+                  minLength: 1
+                  x-parser-schema-id: <anonymous-schema-106>
+                map_version:
+                  type: string
+                  minLength: 1
+                  description: The map version the area belongs to (e.g. v1).
+                  x-parser-schema-id: <anonymous-schema-107>
+                handoff_point_ids:
+                  type: array
+                  items:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-109>
+                  description: >-
+                    The handoff points inside the area; empty when it holds
+                    none.
+                  x-parser-schema-id: <anonymous-schema-108>
+                reopened_at:
+                  type: string
+                  format: date-time
+                  x-parser-schema-id: <anonymous-schema-110>
+              x-parser-schema-id: TrafficAreaReopened
+          x-parser-schema-id: <anonymous-schema-102>
+      x-parser-schema-id: TrafficAreaReopenedEvent
+    TrafficAreaClearanceStalledEvent:
+      allOf:
+        - type: object
+          additionalProperties: false
+          required:
+            - specversion
+            - id
+            - source
+            - type
+            - subject
+            - time
+            - datacontenttype
+            - dataschema
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-1>
+            id:
+              type: string
+              description: UUID minted once per occurrence; consumers dedupe on it.
+              x-parser-schema-id: <anonymous-schema-2>
+            source:
+              type: string
+              const: /warehouse/amr-fleet-control
+              x-parser-schema-id: <anonymous-schema-3>
+            type:
+              type: string
+              description: com.warehouse.wes.amr-fleet-control.<entity>.<EventName>.
+              x-parser-schema-id: <anonymous-schema-4>
+            subject:
+              type: string
+              x-parser-schema-id: <anonymous-schema-5>
+            time:
+              type: string
+              format: date-time
+              x-parser-schema-id: <anonymous-schema-6>
+            datacontenttype:
+              type: string
+              const: application/json
+              x-parser-schema-id: <anonymous-schema-7>
+            dataschema:
+              type: string
+              description: >-
+                urn:warehouse:amr-fleet-control:<events|analytics>:<EventName>:v1.
+              x-parser-schema-id: <anonymous-schema-8>
+            data:
+              type: object
+              description: The fact's payload; each message's schema pins it.
+              x-parser-schema-id: <anonymous-schema-9>
+          x-parser-schema-id: CloudEventEnvelope
+        - type: object
+          required:
+            - data
+          properties:
+            type:
+              type: string
+              const: >-
+                com.warehouse.wes.amr-fleet-control.trafficarea.TrafficAreaClearanceStalled
+              x-parser-schema-id: <anonymous-schema-112>
+            data:
+              type: object
+              additionalProperties: false
+              required:
+                - fleet_id
+                - area_id
+                - closure_id
+                - map_version
+                - handoff_point_ids
+                - robots_inside
+                - stalled_at
+              properties:
+                fleet_id:
+                  type: string
+                  minLength: 1
+                  x-parser-schema-id: <anonymous-schema-113>
+                area_id:
+                  type: string
+                  minLength: 1
+                  x-parser-schema-id: <anonymous-schema-114>
+                closure_id:
+                  type: string
+                  minLength: 1
+                  x-parser-schema-id: <anonymous-schema-115>
+                map_version:
+                  type: string
+                  minLength: 1
+                  description: The map version the area belongs to (e.g. v1).
+                  x-parser-schema-id: <anonymous-schema-116>
+                handoff_point_ids:
+                  type: array
+                  items:
+                    type: string
+                    minLength: 1
+                    x-parser-schema-id: <anonymous-schema-118>
+                  description: >-
+                    The handoff points inside the area; empty when it holds
+                    none.
+                  x-parser-schema-id: <anonymous-schema-117>
+                robots_inside:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required:
+                      - manufacturer
+                      - serial_number
+                    properties:
+                      manufacturer:
+                        type: string
+                        minLength: 1
+                        x-parser-schema-id: <anonymous-schema-18>
+                      serial_number:
+                        type: string
+                        minLength: 1
+                        x-parser-schema-id: <anonymous-schema-19>
+                    x-parser-schema-id: Robot
+                  description: >-
+                    The robots physically in the area when the fact was raised;
+                    empty when none.
+                  x-parser-schema-id: <anonymous-schema-119>
+                stalled_at:
+                  type: string
+                  format: date-time
+                  x-parser-schema-id: <anonymous-schema-120>
+              x-parser-schema-id: TrafficAreaClearanceStalled
+          x-parser-schema-id: <anonymous-schema-111>
+      x-parser-schema-id: TrafficAreaClearanceStalledEvent
     LegAssigned:
       type: object
       additionalProperties: false
@@ -6181,5 +9239,215 @@ components:
           format: date-time
           x-parser-schema-id: <anonymous-schema-82>
       x-parser-schema-id: DeadlockDetected
+    TrafficAreaClosed:
+      type: object
+      additionalProperties: false
+      required:
+        - fleet_id
+        - area_id
+        - closure_id
+        - map_version
+        - handoff_point_ids
+        - closed_at
+      properties:
+        fleet_id:
+          type: string
+          minLength: 1
+          x-parser-schema-id: <anonymous-schema-85>
+        area_id:
+          type: string
+          minLength: 1
+          x-parser-schema-id: <anonymous-schema-86>
+        closure_id:
+          type: string
+          minLength: 1
+          x-parser-schema-id: <anonymous-schema-87>
+        map_version:
+          type: string
+          minLength: 1
+          description: The map version the area belongs to (e.g. v1).
+          x-parser-schema-id: <anonymous-schema-88>
+        handoff_point_ids:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            x-parser-schema-id: <anonymous-schema-90>
+          description: The handoff points inside the area; empty when it holds none.
+          x-parser-schema-id: <anonymous-schema-89>
+        closed_at:
+          type: string
+          format: date-time
+          x-parser-schema-id: <anonymous-schema-91>
+      x-parser-schema-id: TrafficAreaClosed
+    TrafficAreaClosureReverted:
+      type: object
+      additionalProperties: false
+      required:
+        - fleet_id
+        - area_id
+        - closure_id
+        - map_version
+        - handoff_point_ids
+        - robots_inside
+        - reverted_at
+      properties:
+        fleet_id:
+          type: string
+          minLength: 1
+          x-parser-schema-id: <anonymous-schema-94>
+        area_id:
+          type: string
+          minLength: 1
+          x-parser-schema-id: <anonymous-schema-95>
+        closure_id:
+          type: string
+          minLength: 1
+          x-parser-schema-id: <anonymous-schema-96>
+        map_version:
+          type: string
+          minLength: 1
+          description: The map version the area belongs to (e.g. v1).
+          x-parser-schema-id: <anonymous-schema-97>
+        handoff_point_ids:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            x-parser-schema-id: <anonymous-schema-99>
+          description: The handoff points inside the area; empty when it holds none.
+          x-parser-schema-id: <anonymous-schema-98>
+        robots_inside:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - manufacturer
+              - serial_number
+            properties:
+              manufacturer:
+                type: string
+                minLength: 1
+                x-parser-schema-id: <anonymous-schema-18>
+              serial_number:
+                type: string
+                minLength: 1
+                x-parser-schema-id: <anonymous-schema-19>
+            x-parser-schema-id: Robot
+          description: >-
+            The robots physically in the area when the fact was raised; empty
+            when none.
+          x-parser-schema-id: <anonymous-schema-100>
+        reverted_at:
+          type: string
+          format: date-time
+          x-parser-schema-id: <anonymous-schema-101>
+      x-parser-schema-id: TrafficAreaClosureReverted
+    TrafficAreaReopened:
+      type: object
+      additionalProperties: false
+      required:
+        - fleet_id
+        - area_id
+        - closure_id
+        - map_version
+        - handoff_point_ids
+        - reopened_at
+      properties:
+        fleet_id:
+          type: string
+          minLength: 1
+          x-parser-schema-id: <anonymous-schema-104>
+        area_id:
+          type: string
+          minLength: 1
+          x-parser-schema-id: <anonymous-schema-105>
+        closure_id:
+          type: string
+          minLength: 1
+          x-parser-schema-id: <anonymous-schema-106>
+        map_version:
+          type: string
+          minLength: 1
+          description: The map version the area belongs to (e.g. v1).
+          x-parser-schema-id: <anonymous-schema-107>
+        handoff_point_ids:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            x-parser-schema-id: <anonymous-schema-109>
+          description: The handoff points inside the area; empty when it holds none.
+          x-parser-schema-id: <anonymous-schema-108>
+        reopened_at:
+          type: string
+          format: date-time
+          x-parser-schema-id: <anonymous-schema-110>
+      x-parser-schema-id: TrafficAreaReopened
+    TrafficAreaClearanceStalled:
+      type: object
+      additionalProperties: false
+      required:
+        - fleet_id
+        - area_id
+        - closure_id
+        - map_version
+        - handoff_point_ids
+        - robots_inside
+        - stalled_at
+      properties:
+        fleet_id:
+          type: string
+          minLength: 1
+          x-parser-schema-id: <anonymous-schema-113>
+        area_id:
+          type: string
+          minLength: 1
+          x-parser-schema-id: <anonymous-schema-114>
+        closure_id:
+          type: string
+          minLength: 1
+          x-parser-schema-id: <anonymous-schema-115>
+        map_version:
+          type: string
+          minLength: 1
+          description: The map version the area belongs to (e.g. v1).
+          x-parser-schema-id: <anonymous-schema-116>
+        handoff_point_ids:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            x-parser-schema-id: <anonymous-schema-118>
+          description: The handoff points inside the area; empty when it holds none.
+          x-parser-schema-id: <anonymous-schema-117>
+        robots_inside:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - manufacturer
+              - serial_number
+            properties:
+              manufacturer:
+                type: string
+                minLength: 1
+                x-parser-schema-id: <anonymous-schema-18>
+              serial_number:
+                type: string
+                minLength: 1
+                x-parser-schema-id: <anonymous-schema-19>
+            x-parser-schema-id: Robot
+          description: >-
+            The robots physically in the area when the fact was raised; empty
+            when none.
+          x-parser-schema-id: <anonymous-schema-119>
+        stalled_at:
+          type: string
+          format: date-time
+          x-parser-schema-id: <anonymous-schema-120>
+      x-parser-schema-id: TrafficAreaClearanceStalled
 x-parser-spec-parsed: true
 x-parser-api-version: 3
