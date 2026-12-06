@@ -43,8 +43,9 @@ paths:
   dispatches `ci.yml`, `specs-fresh.yml` and `orphan-events.yml` on the bot branch; their check runs land on
   the PR head and satisfy branch protection. With the secret (fine-grained PAT or GitHub App token,
   contents + pull requests write) the normal `pull_request` runs fire instead. Opening the PR with
-  GITHUB_TOKEN needs the repository setting "Allow GitHub Actions to create and approve pull requests";
-  without it the job pushes the branch and fails with an error naming that setting.
+  GITHUB_TOKEN needs the repository setting "Allow GitHub Actions to create and approve pull requests", which the
+  owner keeps OFF: the job then pushes the branch, dispatches the checks and writes the `gh pr create` command to the
+  job summary (warning, not failure); open the PR from the branch yourself. `specs-fresh` is the blocking alarm.
 - Merging stays a human/agent decision: review the contract diff, squash-merge on green, then
   `update-branch` the PRs that were red on specs-fresh. `specs-fresh` itself is unchanged and blocking:
   the bot is the fix it asks for, never a reason to make it advisory.

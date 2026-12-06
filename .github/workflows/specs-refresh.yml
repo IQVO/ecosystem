@@ -12,7 +12,9 @@ name: specs-refresh
 # `SPECS_REFRESH_TOKEN` secret (fine-grained PAT or GitHub App token: contents + pull requests write on this repo)
 # the push and the PR trigger the normal pull_request runs and no dispatch is needed.
 # Opening the PR with GITHUB_TOKEN needs the repository setting "Allow GitHub Actions to create and approve pull
-# requests" (Settings > Actions > General); without it the job still pushes the branch and fails loudly.
+# requests"; the owner keeps it OFF (no need for it). Without it the job pushes the branch, dispatches the checks and
+# says so in the job summary; a person or agent opens the PR from the branch. It does not fail: the blocking alarm
+# for stale copies is specs-fresh itself, which stays red on develop and on every PR until the refresh merges.
 on:
   schedule:
     - cron: "41 2,8,14,20 * * *"
@@ -136,8 +138,15 @@ jobs:
             gh pr edit "$n" --body-file "$RUNNER_TEMP/body.md"
           elif ! gh pr create --base "$BASE" --head "$BRANCH" \
                  --title "chore(specs): refresh drifted spec copies (bot)" --body-file "$RUNNER_TEMP/body.md"; then
-            echo "::error::branch $BRANCH is pushed but the PR could not be opened: enable 'Allow GitHub Actions to create and approve pull requests' (Settings > Actions > General) or add the SPECS_REFRESH_TOKEN secret"
-            echo "PR_FAILED=true" >> "$GITHUB_ENV"
+            # the repository setting that lets GITHUB_TOKEN open PRs is deliberately off: the branch is the deliverable
+            echo "::warning::branch $BRANCH is pushed; the PR was not opened (GITHUB_TOKEN may not create PRs here). Open it: gh pr create -R $GITHUB_REPOSITORY --base $BASE --head $BRANCH"
+            {
+              echo "### specs-refresh: branch pushed, PR not opened"
+              echo
+              echo "Branch \`$BRANCH\` carries the refresh and its checks were dispatched. Open the PR from it:"
+              echo
+              echo "\`gh pr create -R $GITHUB_REPOSITORY --base $BASE --head $BRANCH\`"
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Run the PR's checks on the bot branch (GITHUB_TOKEN pushes trigger none)
         if: steps.refresh.outputs.drift == 'true' && env.HAS_PAT != 'true' && env.PUSHED == 'true'
@@ -146,6 +155,3 @@ jobs:
           for wf in ci.yml specs-fresh.yml orphan-events.yml; do
             gh workflow run "$wf" --ref "$BRANCH"
           done
-      - name: Fail when the PR could not be opened
-        if: env.PR_FAILED == 'true'
-        run: exit 1
