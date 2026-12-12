@@ -4,11 +4,14 @@
 map of every bounded context, its REST API and the CloudEvents 1.0 messages it publishes and consumes on Kafka.
 
 ```
-domains/wms/   WMS  - facility-layout, inbound-receiving, inventory-storage, pick-face-replenishment,
-                      product-master, slotting-optimization
-domains/wes/   WES  - fulfillment-execution, labor-performance, network-fulfillment, network-inventory-planning,
-                      order-management, process-path-management, task-interleaving, warehouse-planning,
-                      wes-work-planning, workforce-management
+domains/wms/   WMS  - dock-scheduling, facility-layout, inbound-receiving, inventory-storage,
+                      outbound-shipping, pick-face-replenishment, product-master, returns-processing,
+                      slotting-optimization, yard-management
+domains/wes/   WES  - exception-management, fulfillment-execution, labor-performance, network-fulfillment,
+                      network-inventory-planning, order-management, process-path-management,
+                      task-interleaving, warehouse-planning, wes-work-planning, workforce-management
+domains/wcs/   WCS  - asrs-control, amr-fleet-control, material-flow-control (their CloudEvents segment
+                      stays `wes`: each context sets `ceSegment`, the domain is not the wire label)
 domains/operator-experience/   HAND-WRITTEN: warehouse-ops-agent, warehouse-console (REST/MCP readers, no events)
 channels/      one page per Kafka topic (warehouse.<ctx>.events | .analytics)
 users/         owners
