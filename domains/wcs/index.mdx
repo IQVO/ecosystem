@@ -1,0 +1,31 @@
+---
+id: wcs
+name: WCS
+version: 1.0.0
+owners:
+  - claudioed
+services:
+  - id: asrs-control
+    version: 1.0.0
+  - id: amr-fleet-control
+    version: 1.0.0
+  - id: material-flow-control
+    version: 0.1.0
+---
+## Overview
+The WCS tier is how the equipment moves: the WMS keeps the inventory and the transactions, the WES decides when and where work runs, and the WCS drives the equipment. It is three bounded contexts, split as a material flow controller over subsystem controllers: material-flow-control, the one door to the WES (an Open Host Service whose Published Language is transport requests and container arrivals), over amr-fleet-control (the VDA 5050 master control of the robots) and asrs-control (the AS/RS). The WCS owns no inventory: inventory-storage owns a container's identity and contents, and the WCS owns where the container physically is and how it moves; the AS/RS is one logical location to the WMS, and MQTT stays inside the WCS. The domain is not the wire label: its contexts publish with the CloudEvents segment `wes`, not `wcs`, because the segment is a contract label, not an industry category. equipment-emulator, the simulated robots and AS/RS PLC at ISA-95 levels 1 and 0, is test infrastructure, not a bounded context, and is not catalogued here.
+
+CloudEvents types in this domain follow `com.warehouse.wes.<bounded-context>.<entity>.<EventName>`.
+Each bounded context below is ONE service carrying both of its contracts: the Kafka events (its AsyncAPI
+file) and its REST API (its OpenAPI files, including the separate `*-reports` analytics binary where one exists).
+The REST operations are listed as the service's queries (ids `<context>-api-<operationId>`).
+
+## Bounded contexts
+| Context | Classification | Tier | Purpose |
+|---|---|---|---|
+| [asrs-control](/docs/services/asrs-control) | Generic | WCS, subsystem controller | Store and retrieve containers in the automated storage and retrieval system at the throughput the WCS needs, and own where each container sits inside the rack: position assignment, one storage job per aisle at a time, port presentation, reshuffles and PackML equipment state, over a telegram protocol on MQTT to the shuttles and lifts. To the WMS the whole AS/RS is one logical location; no rack position is ever published. |
+| [amr-fleet-control](/docs/services/amr-fleet-control) | Generic | WCS, subsystem controller | The VDA 5050 master control of the autonomous mobile robots: it accepts transport legs from material-flow-control, assigns each leg to one robot by distance, battery and availability, releases the route as base and horizon while reserving every node and edge for exactly one robot, resolves deadlocks, sends robots to charge and to park, and keeps a registry of every robot's connection, state, errors and factsheet. Every accepted leg ends in exactly one of LegCompleted or LegFailed. |
+| [material-flow-control](/docs/services/material-flow-control) | Supporting | WCS, material flow controller | The material flow controller of the WCS tier and the one door from the WES to the automation: it accepts or rejects a transport request at once, splits an accepted request into legs through handoff points (an AS/RS retrieve or store, an AMR move), starts each leg only after the previous handoff was confirmed, keeps the one physical position of every container inside the automation, sequences arrivals at each goods-to-person station under its buffer limit, sends unknown or mismatched containers to clarification, and aggregates subsystem capacity. Every accepted request ends in exactly one of TransportCompleted or TransportFailed. |
+
+## Architecture diagram
+<NodeGraph />
