@@ -1,6 +1,6 @@
 ---
 id: customer-payments
-name: Customer Payments (events)
+name: Customer Payments
 version: 1.0.0
 summary: >-
   Moves money with the shipment facts: authorize at checkout, capture each
@@ -12,6 +12,12 @@ badges:
     textColor: blue
     backgroundColor: blue
   - content: consumed
+    textColor: blue
+    backgroundColor: blue
+  - content: Authorizations
+    textColor: blue
+    backgroundColor: blue
+  - content: Refunds
     textColor: blue
     backgroundColor: blue
 sends:
@@ -86,9 +92,30 @@ receives:
     from:
       - id: shippingAndTrackingEvents
         version: 1.0.0
+  - id: customer-payments-api-authorizePayment
+    version: 0.1.0
+  - id: customer-payments-api-listPaymentAuthorizations
+    version: 0.1.0
+  - id: customer-payments-api-getPaymentAuthorization
+    version: 0.1.0
+  - id: customer-payments-api-voidPaymentAuthorization
+    version: 0.1.0
+  - id: customer-payments-api-requestRefund
+    version: 0.1.0
+  - id: customer-payments-api-listRefunds
+    version: 0.1.0
+  - id: customer-payments-api-getRefund
+    version: 0.1.0
+  - id: customer-payments-api-retryRefund
+    version: 0.1.0
 schemaPath: asyncapi.yaml
 specifications:
-  asyncapiPath: asyncapi.yaml
+  - type: asyncapi
+    path: asyncapi.yaml
+    name: Customer Payments Events
+  - type: openapi
+    path: openapi.yaml
+    name: Customer Payments API
 owners:
   - claudioed
 ---
@@ -106,13 +133,13 @@ Moves money with the shipment facts: authorize at checkout, capture each shipmen
 | CloudEvents type prefix | `com.retailnetwork.storefront.customer-payments.` |
 | Event source | `/retailnetwork/customer-payments` |
 | Repository | [IQVO/customer-payments](https://github.com/IQVO/customer-payments) |
-| REST API | [customer-payments-api](/docs/services/customer-payments-api) |
+| REST API | `openapi.yaml` (see [REST API](#rest-api)) |
 
 Every message is a CloudEvents 1.0 structured-mode JSON document (`application/cloudevents+json`).
 `<ctx>.events` topics carry the integration contract; `<ctx>.analytics` topics carry projector input for the
 context's own reports and are never consumed by another context.
 
-## Contract
+## Event contract
 
 
 Event catalog for the **customer-payments** bounded context of the storefront domain: it authorizes a checkout session's payment at the provider, captures or releases each shipment group's allocation as fulfilment facts arrive, and refunds lost or returned packages. The service stores PSP tokens only, never a card number.
@@ -124,6 +151,14 @@ Event catalog for the **customer-payments** bounded context of the storefront do
 **Envelope (mandatory).** CloudEvents 1.0, structured content mode, Kafka header `content-type: application/cloudevents+json; charset=UTF-8`. `specversion`, `id`, `source` (`/retailnetwork/customer-payments`), `type`, `subject` (authorizationId, or refundId for refund events), `time`, `datacontenttype` (`application/json`) and `dataschema` (`urn:retailnetwork:customer-payments:events:<EventName>:v1`) are all required. Kafka key = the subject. Type = `com.retailnetwork.storefront.customer-payments.<entity>.<EventName>`. A breaking payload change is a new `.v2` type, never a mutation. Dispatch on the full `type`, ignore unknown types, dedupe on `id`.
 
 **Conventions.** `data` is camelCase; instants are RFC 3339 UTC; amounts are integer minor units; enums are UPPER_SNAKE; optional fields are omitted when absent (never null).
+
+## REST API
+The context's synchronous surface: the OLTP REST API (`openapi.yaml`) and, where the context has one, the
+separate read-only reports API (`openapi-reports.yaml`) served by its `*-reports` binary from an isolated
+analytical database. Endpoints are unauthenticated fleet-wide. Every operation is one of this service's queries,
+id'd `<context>-api-<operationId>`.
+
+Proposed REST contract of the customer-payments bounded context of the digital storefront, derived from storefront/model/model.yaml (contexts[customer-payments].rest). Nothing is built yet. Customer Payments moves money with the shipment facts: authorize at checkout, capture each shipment group's allocation when it ships (FulfillmentShipped), release on cancellation (FulfillmentCancelled), refund on lost or returned packages (PackageLost, PackageReturned), and re-authorize uncaptured allocations before the provider's authorization validity expires. The provider is reached through an ACL port (Authorize, Capture, Void, Refund, Reauthorize) with deterministic idempotency keys per (operation, authorizationId, groupNo); the storefront never sees a card number, only PSP tokens. This surface is called by checkout (authorize, void) and by storefront ops (refunds, reads); captures, releases and re-authorizations arrive as Kafka events or policies, never as REST writes. Errors are RFC 9457 problem details (application/problem+json) whose type is /problems/&lt;slug>; shared types are not-found (404), illegal-transition (409), concurrent-update (409) and validation-failed (422), plus one kebab-case slug per Err of the model, and the idempotency problems idempotency-key-required and idempotency-key-invalid (400) and idempotency-key-reused (409). Every write takes an Idempotency-Key header: a retry with the same key and the same request replays the first answer (Idempotency-Replayed: true), the same key with another request is 409 idempotency-key-reused. The two collection reads are keyset-paged (\{items, nextCursor\}; invalid-limit, invalid-cursor and unknown-query-parameter are 400). No authentication.
 
 ## Architecture diagram
 <NodeGraph />

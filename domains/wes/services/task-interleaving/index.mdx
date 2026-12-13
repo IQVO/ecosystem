@@ -1,6 +1,6 @@
 ---
 id: task-interleaving
-name: Task Interleaving (events)
+name: Task Interleaving
 version: 1.0.0
 summary: >-
   Advisory next-task hints that chain compatible tasks by travel distance,
@@ -19,6 +19,24 @@ badges:
     textColor: blue
     backgroundColor: blue
   - content: analytics
+    textColor: blue
+    backgroundColor: blue
+  - content: Policy
+    textColor: blue
+    backgroundColor: blue
+  - content: Hints
+    textColor: blue
+    backgroundColor: blue
+  - content: Stations
+    textColor: blue
+    backgroundColor: blue
+  - content: Recommendations
+    textColor: blue
+    backgroundColor: blue
+  - content: Health
+    textColor: blue
+    backgroundColor: blue
+  - content: Reports
     textColor: blue
     backgroundColor: blue
 sends:
@@ -93,9 +111,38 @@ receives:
     from:
       - id: warehouse.fulfillment.events
         version: 2.0.0
+  - id: task-interleaving-api-declareInterleavingPolicy
+    version: 1.0.0
+  - id: task-interleaving-api-getInterleavingPolicy
+    version: 1.0.0
+  - id: task-interleaving-api-listHints
+    version: 1.0.0
+  - id: task-interleaving-api-getHint
+    version: 1.0.0
+  - id: task-interleaving-api-getStation
+    version: 1.0.0
+  - id: task-interleaving-api-recommendTasks
+    version: 1.0.0
+  - id: task-interleaving-api-healthz
+    version: 1.0.0
+  - id: task-interleaving-api-readyz
+    version: 1.0.0
+  - id: task-interleaving-api-task-interleaving-api_SERVERS_reports_hint-adoption
+    version: 1.0.0
+  - id: task-interleaving-api-getHintAdoption
+    version: 1.0.0
+  - id: task-interleaving-api-task-interleaving-api_SERVERS_reports_freshness
+    version: 1.0.0
+  - id: task-interleaving-api-getReportsFreshness
+    version: 1.0.0
 schemaPath: asyncapi.yaml
 specifications:
-  asyncapiPath: asyncapi.yaml
+  - type: asyncapi
+    path: asyncapi.yaml
+    name: Task Interleaving Events
+  - type: openapi
+    path: openapi.yaml
+    name: Task Interleaving API
 owners:
   - claudioed
 ---
@@ -113,13 +160,13 @@ Advisory next-task hints that chain compatible tasks by travel distance, keeping
 | CloudEvents type prefix | `com.warehouse.wes.task-interleaving.` |
 | Event source | `/warehouse/task-interleaving` |
 | Repository | [IQVO/task-interleaving](https://github.com/IQVO/task-interleaving) |
-| REST API | [task-interleaving-api](/docs/services/task-interleaving-api) |
+| REST API | `openapi.yaml` (see [REST API](#rest-api)) |
 
 Every message is a CloudEvents 1.0 structured-mode JSON document (`application/cloudevents+json`).
 `<ctx>.events` topics carry the integration contract; `<ctx>.analytics` topics carry projector input for the
 context's own reports and are never consumed by another context.
 
-## Contract
+## Event contract
 
 
 Event catalog for the **task-interleaving** bounded context (WES subdomain):
@@ -170,6 +217,41 @@ is the raising aggregate, lowercase, no separators: `stationtrip` or
 timestamps are RFC 3339 UTC. A breaking payload change is a new `.v2` type,
 never a mutation.
 
+
+## REST API
+The context's synchronous surface: the OLTP REST API (`openapi.yaml`) and, where the context has one, the
+separate read-only reports API (`openapi-reports.yaml`) served by its `*-reports` binary from an isolated
+analytical database. Endpoints are unauthenticated fleet-wide. Every operation is one of this service's queries,
+id'd `<context>-api-<operationId>`.
+
+The WES-tier advisor of task interleaving in the warehouse-systems platform
+(ADR 0001, ADR 0002). When a station completes a task, this context looks at
+the open-task pool and, if one or more open tasks are close enough to where the
+operator now stands, issues an **interleaving hint**: a short ranked list of
+candidate tasks. Policy `rectilinear-v1`: the detour of a candidate is the
+rectilinear distance `|dx| + |dy| + verticalWeight*|dz|` in metres, rounded to
+0.1 m, from the station's position to the candidate's first location.
+
+The hint is **advisory**. fulfillment-execution may use it only as a tie-break
+inside one priority band, fails open when it is absent or expired, and keeps
+`claimNext` as its only claim path; nothing in this API assigns work to a
+worker (ADR 0001, ADR 0002).
+
+A site is **inert** until an operator declares its interleaving policy with
+`PUT /sites/{siteId}/policy`: no hint is issued for a site without one. Hints
+are computed from local copies fed by events (open-task pool, claims, location
+geometry; ADR 0003); this API never calls a sibling context. Events are
+published as CloudEvents on `warehouse.task-interleaving.events` through a
+transactional outbox (see `apis/asyncapi.yaml`).
+
+Mutable resources carry a `version` (starts at 1, +1 per accepted change) and a
+matching strong `ETag: "<version>"` header. A policy update sends `If-Match`;
+a stale value is a 412 `version-mismatch`, and a write that loses a race at the
+database is a 409 `concurrent-modification`.
+
+Errors are RFC 7807 problem documents with
+`type = https://errors.task-interleaving.warehouse-systems.dev/<slug>`.
+There is no authentication layer (fleet decision 2026-09-11).
 
 ## Architecture diagram
 <NodeGraph />

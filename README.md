@@ -4,18 +4,24 @@
 map of every bounded context, its REST API and the CloudEvents 1.0 messages it publishes and consumes on Kafka.
 
 ```
-domains/wms/   WMS  - facility-layout, inbound-receiving, inventory-storage, pick-face-replenishment,
-                      product-master, slotting-optimization
-domains/wes/   WES  - fulfillment-execution, labor-performance, network-fulfillment, network-inventory-planning,
-                      order-management, process-path-management, task-interleaving, warehouse-planning,
-                      wes-work-planning, workforce-management
+domains/wms/   WMS  - dock-scheduling, facility-layout, inbound-receiving, inventory-storage,
+                      outbound-shipping, pick-face-replenishment, product-master, returns-processing,
+                      slotting-optimization, yard-management
+domains/wes/   WES  - exception-management, fulfillment-execution, labor-performance, network-fulfillment,
+                      network-inventory-planning, order-management, process-path-management,
+                      task-interleaving, warehouse-planning, wes-work-planning, workforce-management
+domains/wcs/   WCS  - asrs-control, amr-fleet-control, material-flow-control (their CloudEvents segment
+                      stays `wes`: each context sets `ceSegment`, the domain is not the wire label)
 domains/operator-experience/   HAND-WRITTEN: warehouse-ops-agent, warehouse-console (REST/MCP readers, no events)
 channels/      one page per Kafka topic (warehouse.<ctx>.events | .analytics)
 users/         owners
 ```
 
-Each context is two services: `<ctx>` (events, from `apis/asyncapi.yaml`) and `<ctx>-api` (REST, from
-`apis/openapi.yaml` + `apis/openapi-reports.yaml`).
+Each context is ONE service, id `<ctx>`, carrying both of its contracts: the events (`apis/asyncapi.yaml`)
+and the REST API (`apis/openapi.yaml` + `apis/openapi-reports.yaml`, operations as queries id'd
+`<ctx>-api-<operationId>`). `npm run generate` folds generator-openapi's transient `<ctx>-api` service into it
+(`scripts/merge-context-services.mjs`); the former `/docs/services/<ctx>-api/...` URLs answer 301
+(`nginx.legacy-service-ids.map`).
 
 ## Workflow
 
@@ -41,6 +47,21 @@ Do not `rm -rf domains`: `domains/operator-experience/` is hand-written. Regener
 
 Page bodies come from `catalog.markdown.mjs` (purpose, classification, topics, CloudEnvelope table) plus the
 spec text; classification/tier/purpose per context live in `catalog.contexts.mjs`.
+
+The REST message type follows the fleet standard: GET/HEAD are `queries`, every other method a `command`
+(`httpMethodsToMessages` in `eventcatalog.config.js`; the generator files every operation as a query unless told).
+A page's type is its folder under `<ctx>/`. When an operation's type changes, the generator writes the new folder
+and leaves the old one: move the old folder's `versioned/` history next to the new page and delete the old page
+by hand (the generator never removes a stale page). iqvo-assets-control reports a CATALOG_KIND_MISMATCH for a page
+filed under the wrong folder.
+
+Cross-context REST dependencies are not in the specs (a caller's OpenAPI lists only what it serves): the caller's
+`<ctx>` page carries them as `sends` pointers to the provider's operation page, sourced from the caller's System
+Assets bundle (`system/<version>/interactions.yaml`). The generators and the service merge preserve these pointers.
+iqvo-assets-control's CATALOG_DRIFT checks them against the bundles in both directions: a call the bundle no
+longer declares turns the pointer into a catalog-only drift (remove it), a call without a pointer into a
+bundle-only one (add it). Retired operations and events leave the same way: drop the pointer, then the page
+that no pointer names. MCP tools and A2A calls are not catalog messages.
 
 ## Adding a context
 

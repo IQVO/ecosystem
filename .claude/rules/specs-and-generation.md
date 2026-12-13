@@ -43,8 +43,9 @@ paths:
   dispatches `ci.yml`, `specs-fresh.yml` and `orphan-events.yml` on the bot branch; their check runs land on
   the PR head and satisfy branch protection. With the secret (fine-grained PAT or GitHub App token,
   contents + pull requests write) the normal `pull_request` runs fire instead. Opening the PR with
-  GITHUB_TOKEN needs the repository setting "Allow GitHub Actions to create and approve pull requests";
-  without it the job pushes the branch and fails with an error naming that setting.
+  GITHUB_TOKEN needs the repository setting "Allow GitHub Actions to create and approve pull requests", which the
+  owner keeps OFF: the job then pushes the branch, dispatches the checks and writes the `gh pr create` command to the
+  job summary (warning, not failure); open the PR from the branch yourself. `specs-fresh` is the blocking alarm.
 - Merging stays a human/agent decision: review the contract diff, squash-merge on green, then
   `update-branch` the PRs that were red on specs-fresh. `specs-fresh` itself is unchanged and blocking:
   the bot is the fix it asks for, never a reason to make it advisory.
@@ -59,6 +60,14 @@ paths:
 - `domains/operator-experience/` is hand-written: never delete `domains/` wholesale.
 - Registering a context = an entry in `catalog.contexts.mjs` (subdomain + the topics it PUBLISHES);
   `catalog.markdown.mjs` writes domain/service/message bodies from it.
+- ONE service per bounded context (id = context id) carrying both contracts: `specifications` lists the
+  asyncapi entry and every OpenAPI file. generator-openapi still writes a transient `<ctx>-api` service
+  (sharing one id with generator-asyncapi merges badly: versions differ, REST message versions move), and
+  `postgenerate` (`scripts/merge-context-services.mjs`, idempotent) folds it into `<ctx>`: receives/sends,
+  badges, owners, the REST pages (`queries/`), the `## REST API` body section, the domain's services list.
+  REST message ids keep `<ctx>-api-<operationId>`. A `<ctx>-api` dir left in `domains/` after generate means
+  the merge step did not run. Old `/…/services/<ctx>-api[/<ver>]/…` URLs are 301s from
+  `nginx.legacy-service-ids.map` (the merge step appends keys, never rewrites them).
 
 ## Orphan events (`npm run check:events`)
 
