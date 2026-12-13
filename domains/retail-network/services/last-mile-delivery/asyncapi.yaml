@@ -76,10 +76,10 @@ info:
 
     RoutePlanned (analytics topic)
 
-    into a separate analytical database; it acknowledges DeliveryPointFlagged
+    into a separate analytical database; it acknowledges DeliveryPointFlagged,
 
-    and PackageInductionDeferred without projecting them. It dedupes on the
-    CloudEvents `id` in
+    PackageInductionDeferred and PackageNotAttempted without projecting them. It
+    dedupes on the CloudEvents `id` in
 
     the same transaction as the projection, dead-letters only deterministic
 
@@ -1350,6 +1350,155 @@ channels:
                 etaStart: '2026-10-24T17:00:00Z'
                 etaEnd: '2026-10-24T19:00:00Z'
         x-parser-unique-object-id: last-mile-delivery-StopEtaWindowAssigned
+      last-mile-delivery-PackageNotAttempted:
+        name: PackageNotAttempted
+        title: Package not attempted
+        summary: A closed route left one of its packages without a delivery attempt.
+        x-no-consumer-reason: >-
+          No consumer yet - the fact is new; shipping-and-tracking may later
+          record a returned-to-station scan from it. Until a consumer declares
+          it, the package's next step is told by the events that already have
+          readers: a next-wave induction or PackageInductionDeferred.
+        description: >-
+          `type` =
+          `com.retailnetwork.logistics.last-mile-delivery.route.PackageNotAttempted`;
+          subject = the routeId, key = the routeId (the key of
+          DeliveryAttempted, so a route's facts stay ordered). Raised by
+          CloseRoute (`POST /routes/{routeId}/closures`, ADR 0021), once per
+          package of the route that has no attempt, in stop order, in the same
+          transaction as the close. It is NOT a delivery attempt:
+          DeliveryAttempted is not raised for these packages and its `outcome`
+          vocabulary is unchanged; the package's failed-attempt count is not
+          incremented and its delivery point gets no strike. In the same
+          transaction the package is re-inducted onto the next eligible wave of
+          the station (DeliveryWaveCapacityChanged when it opens a stop) or,
+          with none, PackageInductionDeferred is raised. `closedAt` is the
+          instant the dispatcher reports; `reason` is the dispatcher's free text
+          (1-200 characters). The analytics projector acknowledges this type
+          without projecting it.
+        contentType: application/cloudevents+json
+        headers:
+          type: object
+          description: >-
+            Kafka record headers of every published message (the record key is
+            the CloudEvents subject, partitioned with kafka-go Hash).
+          required:
+            - content-type
+          properties:
+            content-type:
+              type: string
+              const: application/cloudevents+json; charset=UTF-8
+              x-parser-schema-id: <anonymous-schema-1>
+          x-parser-schema-id: KafkaHeaders
+        tags:
+          - name: route
+        payload:
+          allOf:
+            - type: object
+              required:
+                - specversion
+                - id
+                - source
+                - type
+                - subject
+                - time
+                - datacontenttype
+                - dataschema
+                - data
+              properties:
+                specversion:
+                  type: string
+                  const: '1.0'
+                  x-parser-schema-id: <anonymous-schema-2>
+                id:
+                  type: string
+                  description: >-
+                    UUID minted once per occurrence and stored with the outbox
+                    row.
+                  x-parser-schema-id: <anonymous-schema-3>
+                source:
+                  type: string
+                  const: /retailnetwork/last-mile-delivery
+                  x-parser-schema-id: <anonymous-schema-4>
+                type:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-5>
+                subject:
+                  type: string
+                  description: The aggregate root id; also the Kafka key.
+                  x-parser-schema-id: <anonymous-schema-6>
+                time:
+                  type: string
+                  format: date-time
+                  x-parser-schema-id: <anonymous-schema-7>
+                datacontenttype:
+                  type: string
+                  const: application/json
+                  x-parser-schema-id: <anonymous-schema-8>
+                dataschema:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-9>
+              x-parser-schema-id: CloudEventEnvelope
+            - type: object
+              properties:
+                data:
+                  type: object
+                  required:
+                    - routeId
+                    - waveId
+                    - trackingNumber
+                    - stationNodeId
+                    - closedAt
+                    - reason
+                  properties:
+                    routeId:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-70>
+                    waveId:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-71>
+                    trackingNumber:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-72>
+                    stationNodeId:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-73>
+                    closedAt:
+                      type: string
+                      format: date-time
+                      description: The closing instant as reported by the dispatcher.
+                      x-parser-schema-id: <anonymous-schema-74>
+                    reason:
+                      type: string
+                      minLength: 1
+                      maxLength: 200
+                      description: The dispatcher's free-text reason for closing the route.
+                      x-parser-schema-id: <anonymous-schema-75>
+                  x-parser-schema-id: <anonymous-schema-69>
+              x-parser-schema-id: <anonymous-schema-68>
+          x-parser-schema-id: PackageNotAttemptedEvent
+        examples:
+          - name: packageNotAttempted
+            summary: One package a closed route never attempted.
+            payload:
+              specversion: '1.0'
+              id: 7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f
+              source: /retailnetwork/last-mile-delivery
+              type: >-
+                com.retailnetwork.logistics.last-mile-delivery.route.PackageNotAttempted
+              subject: route-81c2
+              time: '2026-10-24T19:05:00Z'
+              datacontenttype: application/json
+              dataschema: >-
+                urn:retailnetwork:last-mile-delivery:events:PackageNotAttempted:v1
+              data:
+                routeId: route-81c2
+                waveId: wave-3b9f
+                trackingNumber: TRK-000125
+                stationNodeId: node-ds-01
+                closedAt: '2026-10-24T19:00:00Z'
+                reason: van breakdown
+        x-parser-unique-object-id: last-mile-delivery-PackageNotAttempted
       last-mile-delivery-PackageInductionDeferred:
         name: PackageInductionDeferred
         title: Package induction deferred
@@ -1436,15 +1585,15 @@ channels:
                   properties:
                     trackingNumber:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-70>
+                      x-parser-schema-id: <anonymous-schema-78>
                     assignmentId:
                       type: string
                       description: >-
                         From LabelIssued; omitted only when no label data was
                         received.
-                      x-parser-schema-id: <anonymous-schema-71>
-                  x-parser-schema-id: <anonymous-schema-69>
-              x-parser-schema-id: <anonymous-schema-68>
+                      x-parser-schema-id: <anonymous-schema-79>
+                  x-parser-schema-id: <anonymous-schema-77>
+              x-parser-schema-id: <anonymous-schema-76>
           x-parser-schema-id: PackageInductionDeferredEvent
         examples:
           - name: packageInductionDeferred
@@ -1547,9 +1696,9 @@ channels:
                   properties:
                     trackingNumber:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-74>
-                  x-parser-schema-id: <anonymous-schema-73>
-              x-parser-schema-id: <anonymous-schema-72>
+                      x-parser-schema-id: <anonymous-schema-82>
+                  x-parser-schema-id: <anonymous-schema-81>
+              x-parser-schema-id: <anonymous-schema-80>
           x-parser-schema-id: PackageReturnInitiatedEvent
         examples:
           - name: packageReturnInitiated
@@ -1672,35 +1821,35 @@ channels:
                     stopKey:
                       type: string
                       description: Opaque keyed hash of the address; never an address.
-                      x-parser-schema-id: <anonymous-schema-77>
+                      x-parser-schema-id: <anonymous-schema-85>
                     reason:
                       type: string
                       enum:
                         - NOT_HOME
                         - ACCESS_PROBLEM
-                      x-parser-schema-id: <anonymous-schema-78>
+                      x-parser-schema-id: <anonymous-schema-86>
                     failures:
                       type: integer
                       minimum: 2
                       maximum: 5
                       description: Strikes open at that moment.
-                      x-parser-schema-id: <anonymous-schema-79>
+                      x-parser-schema-id: <anonymous-schema-87>
                     trackingNumbers:
                       type: array
                       minItems: 1
                       maxItems: 5
                       items:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-81>
+                        x-parser-schema-id: <anonymous-schema-89>
                       description: Only the packages newly affected by this event.
-                      x-parser-schema-id: <anonymous-schema-80>
+                      x-parser-schema-id: <anonymous-schema-88>
                     flaggedAt:
                       type: string
                       format: date-time
                       description: The attempt instant that triggered the event.
-                      x-parser-schema-id: <anonymous-schema-82>
-                  x-parser-schema-id: <anonymous-schema-76>
-              x-parser-schema-id: <anonymous-schema-75>
+                      x-parser-schema-id: <anonymous-schema-90>
+                  x-parser-schema-id: <anonymous-schema-84>
+              x-parser-schema-id: <anonymous-schema-83>
           x-parser-schema-id: DeliveryPointFlaggedEvent
         examples:
           - name: deliveryPointFlagged
@@ -1820,19 +1969,19 @@ channels:
                   properties:
                     routeId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-85>
+                      x-parser-schema-id: <anonymous-schema-93>
                     waveId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-86>
+                      x-parser-schema-id: <anonymous-schema-94>
                     dspId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-87>
+                      x-parser-schema-id: <anonymous-schema-95>
                     stopCount:
                       type: integer
                       minimum: 1
-                      x-parser-schema-id: <anonymous-schema-88>
-                  x-parser-schema-id: <anonymous-schema-84>
-              x-parser-schema-id: <anonymous-schema-83>
+                      x-parser-schema-id: <anonymous-schema-96>
+                  x-parser-schema-id: <anonymous-schema-92>
+              x-parser-schema-id: <anonymous-schema-91>
           x-parser-schema-id: RoutePlannedEvent
         examples:
           - name: routePlanned
@@ -1938,32 +2087,32 @@ channels:
                   properties:
                     loadId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-91>
+                      x-parser-schema-id: <anonymous-schema-99>
                     departureId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-92>
+                      x-parser-schema-id: <anonymous-schema-100>
                     destinationNodeId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-93>
+                      x-parser-schema-id: <anonymous-schema-101>
                     nodeType:
                       type: string
                       description: >-
                         Type of the node where the arrival happened
                         (contracts-delta E3).
-                      x-parser-schema-id: <anonymous-schema-94>
+                      x-parser-schema-id: <anonymous-schema-102>
                     trackingNumbers:
                       type: array
                       items:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-96>
-                      x-parser-schema-id: <anonymous-schema-95>
+                        x-parser-schema-id: <anonymous-schema-104>
+                      x-parser-schema-id: <anonymous-schema-103>
                     arrivedAt:
                       type: string
                       format: date-time
                       description: Optional; the processing time is used when absent.
-                      x-parser-schema-id: <anonymous-schema-97>
-                  x-parser-schema-id: <anonymous-schema-90>
-              x-parser-schema-id: <anonymous-schema-89>
+                      x-parser-schema-id: <anonymous-schema-105>
+                  x-parser-schema-id: <anonymous-schema-98>
+              x-parser-schema-id: <anonymous-schema-97>
           x-parser-schema-id: LoadArrivedEvent
         examples:
           - name: loadArrived
@@ -2067,18 +2216,18 @@ channels:
                   properties:
                     nodeId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-100>
+                      x-parser-schema-id: <anonymous-schema-108>
                     nodeType:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-101>
+                      x-parser-schema-id: <anonymous-schema-109>
                     regionId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-102>
+                      x-parser-schema-id: <anonymous-schema-110>
                     timezone:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-103>
-                  x-parser-schema-id: <anonymous-schema-99>
-              x-parser-schema-id: <anonymous-schema-98>
+                      x-parser-schema-id: <anonymous-schema-111>
+                  x-parser-schema-id: <anonymous-schema-107>
+              x-parser-schema-id: <anonymous-schema-106>
           x-parser-schema-id: NodeRegisteredEvent
         examples:
           - name: nodeRegistered
@@ -2169,17 +2318,17 @@ channels:
                   properties:
                     postalPrefix:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-106>
+                      x-parser-schema-id: <anonymous-schema-114>
                     deliveryStationNodeId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-107>
+                      x-parser-schema-id: <anonymous-schema-115>
                     regionId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-108>
+                      x-parser-schema-id: <anonymous-schema-116>
                     assignmentVersion:
                       type: integer
                       minimum: 1
-                      x-parser-schema-id: <anonymous-schema-109>
+                      x-parser-schema-id: <anonymous-schema-117>
                     deliveryMode:
                       type: string
                       enum:
@@ -2190,9 +2339,9 @@ channels:
                         The area's final-leg mode (ADR 0015); omitted means
                         NETWORK_ROUTE, and a CARRIER_HANDOFF area's packages
                         never induct here.
-                      x-parser-schema-id: <anonymous-schema-110>
-                  x-parser-schema-id: <anonymous-schema-105>
-              x-parser-schema-id: <anonymous-schema-104>
+                      x-parser-schema-id: <anonymous-schema-118>
+                  x-parser-schema-id: <anonymous-schema-113>
+              x-parser-schema-id: <anonymous-schema-112>
           x-parser-schema-id: ServiceAreaAssignedEvent
         examples:
           - name: serviceAreaAssigned
@@ -2299,19 +2448,19 @@ channels:
                   properties:
                     trackingNumber:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-113>
+                      x-parser-schema-id: <anonymous-schema-121>
                     assignmentId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-114>
+                      x-parser-schema-id: <anonymous-schema-122>
                     stopKey:
                       type: string
                       description: Opaque keyed hash of the normalized address.
-                      x-parser-schema-id: <anonymous-schema-115>
+                      x-parser-schema-id: <anonymous-schema-123>
                     destinationPostalPrefix:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-116>
-                  x-parser-schema-id: <anonymous-schema-112>
-              x-parser-schema-id: <anonymous-schema-111>
+                      x-parser-schema-id: <anonymous-schema-124>
+                  x-parser-schema-id: <anonymous-schema-120>
+              x-parser-schema-id: <anonymous-schema-119>
           x-parser-schema-id: LabelIssuedEvent
         examples:
           - name: labelIssued
@@ -3572,6 +3721,157 @@ operations:
                   etaStart: '2026-10-24T17:00:00Z'
                   etaEnd: '2026-10-24T19:00:00Z'
           x-parser-unique-object-id: last-mile-delivery-StopEtaWindowAssigned
+        last-mile-delivery-PackageNotAttempted:
+          name: PackageNotAttempted
+          title: Package not attempted
+          summary: A closed route left one of its packages without a delivery attempt.
+          x-no-consumer-reason: >-
+            No consumer yet - the fact is new; shipping-and-tracking may later
+            record a returned-to-station scan from it. Until a consumer declares
+            it, the package's next step is told by the events that already have
+            readers: a next-wave induction or PackageInductionDeferred.
+          description: >-
+            `type` =
+            `com.retailnetwork.logistics.last-mile-delivery.route.PackageNotAttempted`;
+            subject = the routeId, key = the routeId (the key of
+            DeliveryAttempted, so a route's facts stay ordered). Raised by
+            CloseRoute (`POST /routes/{routeId}/closures`, ADR 0021), once per
+            package of the route that has no attempt, in stop order, in the same
+            transaction as the close. It is NOT a delivery attempt:
+            DeliveryAttempted is not raised for these packages and its `outcome`
+            vocabulary is unchanged; the package's failed-attempt count is not
+            incremented and its delivery point gets no strike. In the same
+            transaction the package is re-inducted onto the next eligible wave
+            of the station (DeliveryWaveCapacityChanged when it opens a stop)
+            or, with none, PackageInductionDeferred is raised. `closedAt` is the
+            instant the dispatcher reports; `reason` is the dispatcher's free
+            text (1-200 characters). The analytics projector acknowledges this
+            type without projecting it.
+          contentType: application/cloudevents+json
+          headers:
+            type: object
+            description: >-
+              Kafka record headers of every published message (the record key is
+              the CloudEvents subject, partitioned with kafka-go Hash).
+            required:
+              - content-type
+            properties:
+              content-type:
+                type: string
+                const: application/cloudevents+json; charset=UTF-8
+                x-parser-schema-id: <anonymous-schema-1>
+            x-parser-schema-id: KafkaHeaders
+          tags:
+            - name: route
+          payload:
+            allOf:
+              - type: object
+                required:
+                  - specversion
+                  - id
+                  - source
+                  - type
+                  - subject
+                  - time
+                  - datacontenttype
+                  - dataschema
+                  - data
+                properties:
+                  specversion:
+                    type: string
+                    const: '1.0'
+                    x-parser-schema-id: <anonymous-schema-2>
+                  id:
+                    type: string
+                    description: >-
+                      UUID minted once per occurrence and stored with the outbox
+                      row.
+                    x-parser-schema-id: <anonymous-schema-3>
+                  source:
+                    type: string
+                    const: /retailnetwork/last-mile-delivery
+                    x-parser-schema-id: <anonymous-schema-4>
+                  type:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-5>
+                  subject:
+                    type: string
+                    description: The aggregate root id; also the Kafka key.
+                    x-parser-schema-id: <anonymous-schema-6>
+                  time:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-7>
+                  datacontenttype:
+                    type: string
+                    const: application/json
+                    x-parser-schema-id: <anonymous-schema-8>
+                  dataschema:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-9>
+                x-parser-schema-id: CloudEventEnvelope
+              - type: object
+                properties:
+                  data:
+                    type: object
+                    required:
+                      - routeId
+                      - waveId
+                      - trackingNumber
+                      - stationNodeId
+                      - closedAt
+                      - reason
+                    properties:
+                      routeId:
+                        type: string
+                        x-parser-schema-id: <anonymous-schema-70>
+                      waveId:
+                        type: string
+                        x-parser-schema-id: <anonymous-schema-71>
+                      trackingNumber:
+                        type: string
+                        x-parser-schema-id: <anonymous-schema-72>
+                      stationNodeId:
+                        type: string
+                        x-parser-schema-id: <anonymous-schema-73>
+                      closedAt:
+                        type: string
+                        format: date-time
+                        description: The closing instant as reported by the dispatcher.
+                        x-parser-schema-id: <anonymous-schema-74>
+                      reason:
+                        type: string
+                        minLength: 1
+                        maxLength: 200
+                        description: >-
+                          The dispatcher's free-text reason for closing the
+                          route.
+                        x-parser-schema-id: <anonymous-schema-75>
+                    x-parser-schema-id: <anonymous-schema-69>
+                x-parser-schema-id: <anonymous-schema-68>
+            x-parser-schema-id: PackageNotAttemptedEvent
+          examples:
+            - name: packageNotAttempted
+              summary: One package a closed route never attempted.
+              payload:
+                specversion: '1.0'
+                id: 7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f
+                source: /retailnetwork/last-mile-delivery
+                type: >-
+                  com.retailnetwork.logistics.last-mile-delivery.route.PackageNotAttempted
+                subject: route-81c2
+                time: '2026-10-24T19:05:00Z'
+                datacontenttype: application/json
+                dataschema: >-
+                  urn:retailnetwork:last-mile-delivery:events:PackageNotAttempted:v1
+                data:
+                  routeId: route-81c2
+                  waveId: wave-3b9f
+                  trackingNumber: TRK-000125
+                  stationNodeId: node-ds-01
+                  closedAt: '2026-10-24T19:00:00Z'
+                  reason: van breakdown
+          x-parser-unique-object-id: last-mile-delivery-PackageNotAttempted
         last-mile-delivery-PackageInductionDeferred:
           name: PackageInductionDeferred
           title: Package induction deferred
@@ -3658,15 +3958,15 @@ operations:
                     properties:
                       trackingNumber:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-70>
+                        x-parser-schema-id: <anonymous-schema-78>
                       assignmentId:
                         type: string
                         description: >-
                           From LabelIssued; omitted only when no label data was
                           received.
-                        x-parser-schema-id: <anonymous-schema-71>
-                    x-parser-schema-id: <anonymous-schema-69>
-                x-parser-schema-id: <anonymous-schema-68>
+                        x-parser-schema-id: <anonymous-schema-79>
+                    x-parser-schema-id: <anonymous-schema-77>
+                x-parser-schema-id: <anonymous-schema-76>
             x-parser-schema-id: PackageInductionDeferredEvent
           examples:
             - name: packageInductionDeferred
@@ -3769,9 +4069,9 @@ operations:
                     properties:
                       trackingNumber:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-74>
-                    x-parser-schema-id: <anonymous-schema-73>
-                x-parser-schema-id: <anonymous-schema-72>
+                        x-parser-schema-id: <anonymous-schema-82>
+                    x-parser-schema-id: <anonymous-schema-81>
+                x-parser-schema-id: <anonymous-schema-80>
             x-parser-schema-id: PackageReturnInitiatedEvent
           examples:
             - name: packageReturnInitiated
@@ -3894,35 +4194,35 @@ operations:
                       stopKey:
                         type: string
                         description: Opaque keyed hash of the address; never an address.
-                        x-parser-schema-id: <anonymous-schema-77>
+                        x-parser-schema-id: <anonymous-schema-85>
                       reason:
                         type: string
                         enum:
                           - NOT_HOME
                           - ACCESS_PROBLEM
-                        x-parser-schema-id: <anonymous-schema-78>
+                        x-parser-schema-id: <anonymous-schema-86>
                       failures:
                         type: integer
                         minimum: 2
                         maximum: 5
                         description: Strikes open at that moment.
-                        x-parser-schema-id: <anonymous-schema-79>
+                        x-parser-schema-id: <anonymous-schema-87>
                       trackingNumbers:
                         type: array
                         minItems: 1
                         maxItems: 5
                         items:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-81>
+                          x-parser-schema-id: <anonymous-schema-89>
                         description: Only the packages newly affected by this event.
-                        x-parser-schema-id: <anonymous-schema-80>
+                        x-parser-schema-id: <anonymous-schema-88>
                       flaggedAt:
                         type: string
                         format: date-time
                         description: The attempt instant that triggered the event.
-                        x-parser-schema-id: <anonymous-schema-82>
-                    x-parser-schema-id: <anonymous-schema-76>
-                x-parser-schema-id: <anonymous-schema-75>
+                        x-parser-schema-id: <anonymous-schema-90>
+                    x-parser-schema-id: <anonymous-schema-84>
+                x-parser-schema-id: <anonymous-schema-83>
             x-parser-schema-id: DeliveryPointFlaggedEvent
           examples:
             - name: deliveryPointFlagged
@@ -5137,6 +5437,154 @@ operations:
                 etaStart: '2026-10-24T17:00:00Z'
                 etaEnd: '2026-10-24T19:00:00Z'
         x-parser-unique-object-id: last-mile-delivery-StopEtaWindowAssigned
+      - name: PackageNotAttempted
+        title: Package not attempted
+        summary: A closed route left one of its packages without a delivery attempt.
+        x-no-consumer-reason: >-
+          No consumer yet - the fact is new; shipping-and-tracking may later
+          record a returned-to-station scan from it. Until a consumer declares
+          it, the package's next step is told by the events that already have
+          readers: a next-wave induction or PackageInductionDeferred.
+        description: >-
+          `type` =
+          `com.retailnetwork.logistics.last-mile-delivery.route.PackageNotAttempted`;
+          subject = the routeId, key = the routeId (the key of
+          DeliveryAttempted, so a route's facts stay ordered). Raised by
+          CloseRoute (`POST /routes/{routeId}/closures`, ADR 0021), once per
+          package of the route that has no attempt, in stop order, in the same
+          transaction as the close. It is NOT a delivery attempt:
+          DeliveryAttempted is not raised for these packages and its `outcome`
+          vocabulary is unchanged; the package's failed-attempt count is not
+          incremented and its delivery point gets no strike. In the same
+          transaction the package is re-inducted onto the next eligible wave of
+          the station (DeliveryWaveCapacityChanged when it opens a stop) or,
+          with none, PackageInductionDeferred is raised. `closedAt` is the
+          instant the dispatcher reports; `reason` is the dispatcher's free text
+          (1-200 characters). The analytics projector acknowledges this type
+          without projecting it.
+        contentType: application/cloudevents+json
+        headers:
+          type: object
+          description: >-
+            Kafka record headers of every published message (the record key is
+            the CloudEvents subject, partitioned with kafka-go Hash).
+          required:
+            - content-type
+          properties:
+            content-type:
+              type: string
+              const: application/cloudevents+json; charset=UTF-8
+              x-parser-schema-id: <anonymous-schema-1>
+          x-parser-schema-id: KafkaHeaders
+        tags:
+          - name: route
+        payload:
+          allOf:
+            - type: object
+              required:
+                - specversion
+                - id
+                - source
+                - type
+                - subject
+                - time
+                - datacontenttype
+                - dataschema
+                - data
+              properties:
+                specversion:
+                  type: string
+                  const: '1.0'
+                  x-parser-schema-id: <anonymous-schema-2>
+                id:
+                  type: string
+                  description: >-
+                    UUID minted once per occurrence and stored with the outbox
+                    row.
+                  x-parser-schema-id: <anonymous-schema-3>
+                source:
+                  type: string
+                  const: /retailnetwork/last-mile-delivery
+                  x-parser-schema-id: <anonymous-schema-4>
+                type:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-5>
+                subject:
+                  type: string
+                  description: The aggregate root id; also the Kafka key.
+                  x-parser-schema-id: <anonymous-schema-6>
+                time:
+                  type: string
+                  format: date-time
+                  x-parser-schema-id: <anonymous-schema-7>
+                datacontenttype:
+                  type: string
+                  const: application/json
+                  x-parser-schema-id: <anonymous-schema-8>
+                dataschema:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-9>
+              x-parser-schema-id: CloudEventEnvelope
+            - type: object
+              properties:
+                data:
+                  type: object
+                  required:
+                    - routeId
+                    - waveId
+                    - trackingNumber
+                    - stationNodeId
+                    - closedAt
+                    - reason
+                  properties:
+                    routeId:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-70>
+                    waveId:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-71>
+                    trackingNumber:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-72>
+                    stationNodeId:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-73>
+                    closedAt:
+                      type: string
+                      format: date-time
+                      description: The closing instant as reported by the dispatcher.
+                      x-parser-schema-id: <anonymous-schema-74>
+                    reason:
+                      type: string
+                      minLength: 1
+                      maxLength: 200
+                      description: The dispatcher's free-text reason for closing the route.
+                      x-parser-schema-id: <anonymous-schema-75>
+                  x-parser-schema-id: <anonymous-schema-69>
+              x-parser-schema-id: <anonymous-schema-68>
+          x-parser-schema-id: PackageNotAttemptedEvent
+        examples:
+          - name: packageNotAttempted
+            summary: One package a closed route never attempted.
+            payload:
+              specversion: '1.0'
+              id: 7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f
+              source: /retailnetwork/last-mile-delivery
+              type: >-
+                com.retailnetwork.logistics.last-mile-delivery.route.PackageNotAttempted
+              subject: route-81c2
+              time: '2026-10-24T19:05:00Z'
+              datacontenttype: application/json
+              dataschema: >-
+                urn:retailnetwork:last-mile-delivery:events:PackageNotAttempted:v1
+              data:
+                routeId: route-81c2
+                waveId: wave-3b9f
+                trackingNumber: TRK-000125
+                stationNodeId: node-ds-01
+                closedAt: '2026-10-24T19:00:00Z'
+                reason: van breakdown
+        x-parser-unique-object-id: last-mile-delivery-PackageNotAttempted
       - name: PackageInductionDeferred
         title: Package induction deferred
         summary: A package at the station could not be inducted into any wave.
@@ -5222,15 +5670,15 @@ operations:
                   properties:
                     trackingNumber:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-70>
+                      x-parser-schema-id: <anonymous-schema-78>
                     assignmentId:
                       type: string
                       description: >-
                         From LabelIssued; omitted only when no label data was
                         received.
-                      x-parser-schema-id: <anonymous-schema-71>
-                  x-parser-schema-id: <anonymous-schema-69>
-              x-parser-schema-id: <anonymous-schema-68>
+                      x-parser-schema-id: <anonymous-schema-79>
+                  x-parser-schema-id: <anonymous-schema-77>
+              x-parser-schema-id: <anonymous-schema-76>
           x-parser-schema-id: PackageInductionDeferredEvent
         examples:
           - name: packageInductionDeferred
@@ -5332,9 +5780,9 @@ operations:
                   properties:
                     trackingNumber:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-74>
-                  x-parser-schema-id: <anonymous-schema-73>
-              x-parser-schema-id: <anonymous-schema-72>
+                      x-parser-schema-id: <anonymous-schema-82>
+                  x-parser-schema-id: <anonymous-schema-81>
+              x-parser-schema-id: <anonymous-schema-80>
           x-parser-schema-id: PackageReturnInitiatedEvent
         examples:
           - name: packageReturnInitiated
@@ -5456,35 +5904,35 @@ operations:
                     stopKey:
                       type: string
                       description: Opaque keyed hash of the address; never an address.
-                      x-parser-schema-id: <anonymous-schema-77>
+                      x-parser-schema-id: <anonymous-schema-85>
                     reason:
                       type: string
                       enum:
                         - NOT_HOME
                         - ACCESS_PROBLEM
-                      x-parser-schema-id: <anonymous-schema-78>
+                      x-parser-schema-id: <anonymous-schema-86>
                     failures:
                       type: integer
                       minimum: 2
                       maximum: 5
                       description: Strikes open at that moment.
-                      x-parser-schema-id: <anonymous-schema-79>
+                      x-parser-schema-id: <anonymous-schema-87>
                     trackingNumbers:
                       type: array
                       minItems: 1
                       maxItems: 5
                       items:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-81>
+                        x-parser-schema-id: <anonymous-schema-89>
                       description: Only the packages newly affected by this event.
-                      x-parser-schema-id: <anonymous-schema-80>
+                      x-parser-schema-id: <anonymous-schema-88>
                     flaggedAt:
                       type: string
                       format: date-time
                       description: The attempt instant that triggered the event.
-                      x-parser-schema-id: <anonymous-schema-82>
-                  x-parser-schema-id: <anonymous-schema-76>
-              x-parser-schema-id: <anonymous-schema-75>
+                      x-parser-schema-id: <anonymous-schema-90>
+                  x-parser-schema-id: <anonymous-schema-84>
+              x-parser-schema-id: <anonymous-schema-83>
           x-parser-schema-id: DeliveryPointFlaggedEvent
         examples:
           - name: deliveryPointFlagged
@@ -5612,19 +6060,19 @@ operations:
                     properties:
                       routeId:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-85>
+                        x-parser-schema-id: <anonymous-schema-93>
                       waveId:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-86>
+                        x-parser-schema-id: <anonymous-schema-94>
                       dspId:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-87>
+                        x-parser-schema-id: <anonymous-schema-95>
                       stopCount:
                         type: integer
                         minimum: 1
-                        x-parser-schema-id: <anonymous-schema-88>
-                    x-parser-schema-id: <anonymous-schema-84>
-                x-parser-schema-id: <anonymous-schema-83>
+                        x-parser-schema-id: <anonymous-schema-96>
+                    x-parser-schema-id: <anonymous-schema-92>
+                x-parser-schema-id: <anonymous-schema-91>
             x-parser-schema-id: RoutePlannedEvent
           examples:
             - name: routePlanned
@@ -5732,19 +6180,19 @@ operations:
                   properties:
                     routeId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-85>
+                      x-parser-schema-id: <anonymous-schema-93>
                     waveId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-86>
+                      x-parser-schema-id: <anonymous-schema-94>
                     dspId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-87>
+                      x-parser-schema-id: <anonymous-schema-95>
                     stopCount:
                       type: integer
                       minimum: 1
-                      x-parser-schema-id: <anonymous-schema-88>
-                  x-parser-schema-id: <anonymous-schema-84>
-              x-parser-schema-id: <anonymous-schema-83>
+                      x-parser-schema-id: <anonymous-schema-96>
+                  x-parser-schema-id: <anonymous-schema-92>
+              x-parser-schema-id: <anonymous-schema-91>
           x-parser-schema-id: RoutePlannedEvent
         examples:
           - name: routePlanned
@@ -5781,10 +6229,10 @@ operations:
       last-mile-delivery-analytics), one reader over this topic and the
       analytics
 
-      topic. Dispatches on the full `type`; PackageInductionDeferred and
+      topic. Dispatches on the full `type`; PackageInductionDeferred,
 
-      DeliveryPointFlagged are acknowledged without projection; any other type
-      or a non-CloudEvents message is skipped
+      DeliveryPointFlagged and PackageNotAttempted are acknowledged without
+      projection; any other type or a non-CloudEvents message is skipped
 
       with a sampled warning; poison goes to
 
@@ -6999,6 +7447,157 @@ operations:
                   etaStart: '2026-10-24T17:00:00Z'
                   etaEnd: '2026-10-24T19:00:00Z'
           x-parser-unique-object-id: last-mile-delivery-StopEtaWindowAssigned
+        last-mile-delivery-PackageNotAttempted:
+          name: PackageNotAttempted
+          title: Package not attempted
+          summary: A closed route left one of its packages without a delivery attempt.
+          x-no-consumer-reason: >-
+            No consumer yet - the fact is new; shipping-and-tracking may later
+            record a returned-to-station scan from it. Until a consumer declares
+            it, the package's next step is told by the events that already have
+            readers: a next-wave induction or PackageInductionDeferred.
+          description: >-
+            `type` =
+            `com.retailnetwork.logistics.last-mile-delivery.route.PackageNotAttempted`;
+            subject = the routeId, key = the routeId (the key of
+            DeliveryAttempted, so a route's facts stay ordered). Raised by
+            CloseRoute (`POST /routes/{routeId}/closures`, ADR 0021), once per
+            package of the route that has no attempt, in stop order, in the same
+            transaction as the close. It is NOT a delivery attempt:
+            DeliveryAttempted is not raised for these packages and its `outcome`
+            vocabulary is unchanged; the package's failed-attempt count is not
+            incremented and its delivery point gets no strike. In the same
+            transaction the package is re-inducted onto the next eligible wave
+            of the station (DeliveryWaveCapacityChanged when it opens a stop)
+            or, with none, PackageInductionDeferred is raised. `closedAt` is the
+            instant the dispatcher reports; `reason` is the dispatcher's free
+            text (1-200 characters). The analytics projector acknowledges this
+            type without projecting it.
+          contentType: application/cloudevents+json
+          headers:
+            type: object
+            description: >-
+              Kafka record headers of every published message (the record key is
+              the CloudEvents subject, partitioned with kafka-go Hash).
+            required:
+              - content-type
+            properties:
+              content-type:
+                type: string
+                const: application/cloudevents+json; charset=UTF-8
+                x-parser-schema-id: <anonymous-schema-1>
+            x-parser-schema-id: KafkaHeaders
+          tags:
+            - name: route
+          payload:
+            allOf:
+              - type: object
+                required:
+                  - specversion
+                  - id
+                  - source
+                  - type
+                  - subject
+                  - time
+                  - datacontenttype
+                  - dataschema
+                  - data
+                properties:
+                  specversion:
+                    type: string
+                    const: '1.0'
+                    x-parser-schema-id: <anonymous-schema-2>
+                  id:
+                    type: string
+                    description: >-
+                      UUID minted once per occurrence and stored with the outbox
+                      row.
+                    x-parser-schema-id: <anonymous-schema-3>
+                  source:
+                    type: string
+                    const: /retailnetwork/last-mile-delivery
+                    x-parser-schema-id: <anonymous-schema-4>
+                  type:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-5>
+                  subject:
+                    type: string
+                    description: The aggregate root id; also the Kafka key.
+                    x-parser-schema-id: <anonymous-schema-6>
+                  time:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-7>
+                  datacontenttype:
+                    type: string
+                    const: application/json
+                    x-parser-schema-id: <anonymous-schema-8>
+                  dataschema:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-9>
+                x-parser-schema-id: CloudEventEnvelope
+              - type: object
+                properties:
+                  data:
+                    type: object
+                    required:
+                      - routeId
+                      - waveId
+                      - trackingNumber
+                      - stationNodeId
+                      - closedAt
+                      - reason
+                    properties:
+                      routeId:
+                        type: string
+                        x-parser-schema-id: <anonymous-schema-70>
+                      waveId:
+                        type: string
+                        x-parser-schema-id: <anonymous-schema-71>
+                      trackingNumber:
+                        type: string
+                        x-parser-schema-id: <anonymous-schema-72>
+                      stationNodeId:
+                        type: string
+                        x-parser-schema-id: <anonymous-schema-73>
+                      closedAt:
+                        type: string
+                        format: date-time
+                        description: The closing instant as reported by the dispatcher.
+                        x-parser-schema-id: <anonymous-schema-74>
+                      reason:
+                        type: string
+                        minLength: 1
+                        maxLength: 200
+                        description: >-
+                          The dispatcher's free-text reason for closing the
+                          route.
+                        x-parser-schema-id: <anonymous-schema-75>
+                    x-parser-schema-id: <anonymous-schema-69>
+                x-parser-schema-id: <anonymous-schema-68>
+            x-parser-schema-id: PackageNotAttemptedEvent
+          examples:
+            - name: packageNotAttempted
+              summary: One package a closed route never attempted.
+              payload:
+                specversion: '1.0'
+                id: 7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f
+                source: /retailnetwork/last-mile-delivery
+                type: >-
+                  com.retailnetwork.logistics.last-mile-delivery.route.PackageNotAttempted
+                subject: route-81c2
+                time: '2026-10-24T19:05:00Z'
+                datacontenttype: application/json
+                dataschema: >-
+                  urn:retailnetwork:last-mile-delivery:events:PackageNotAttempted:v1
+                data:
+                  routeId: route-81c2
+                  waveId: wave-3b9f
+                  trackingNumber: TRK-000125
+                  stationNodeId: node-ds-01
+                  closedAt: '2026-10-24T19:00:00Z'
+                  reason: van breakdown
+          x-parser-unique-object-id: last-mile-delivery-PackageNotAttempted
         last-mile-delivery-PackageInductionDeferred:
           name: PackageInductionDeferred
           title: Package induction deferred
@@ -7085,15 +7684,15 @@ operations:
                     properties:
                       trackingNumber:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-70>
+                        x-parser-schema-id: <anonymous-schema-78>
                       assignmentId:
                         type: string
                         description: >-
                           From LabelIssued; omitted only when no label data was
                           received.
-                        x-parser-schema-id: <anonymous-schema-71>
-                    x-parser-schema-id: <anonymous-schema-69>
-                x-parser-schema-id: <anonymous-schema-68>
+                        x-parser-schema-id: <anonymous-schema-79>
+                    x-parser-schema-id: <anonymous-schema-77>
+                x-parser-schema-id: <anonymous-schema-76>
             x-parser-schema-id: PackageInductionDeferredEvent
           examples:
             - name: packageInductionDeferred
@@ -7196,9 +7795,9 @@ operations:
                     properties:
                       trackingNumber:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-74>
-                    x-parser-schema-id: <anonymous-schema-73>
-                x-parser-schema-id: <anonymous-schema-72>
+                        x-parser-schema-id: <anonymous-schema-82>
+                    x-parser-schema-id: <anonymous-schema-81>
+                x-parser-schema-id: <anonymous-schema-80>
             x-parser-schema-id: PackageReturnInitiatedEvent
           examples:
             - name: packageReturnInitiated
@@ -7321,35 +7920,35 @@ operations:
                       stopKey:
                         type: string
                         description: Opaque keyed hash of the address; never an address.
-                        x-parser-schema-id: <anonymous-schema-77>
+                        x-parser-schema-id: <anonymous-schema-85>
                       reason:
                         type: string
                         enum:
                           - NOT_HOME
                           - ACCESS_PROBLEM
-                        x-parser-schema-id: <anonymous-schema-78>
+                        x-parser-schema-id: <anonymous-schema-86>
                       failures:
                         type: integer
                         minimum: 2
                         maximum: 5
                         description: Strikes open at that moment.
-                        x-parser-schema-id: <anonymous-schema-79>
+                        x-parser-schema-id: <anonymous-schema-87>
                       trackingNumbers:
                         type: array
                         minItems: 1
                         maxItems: 5
                         items:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-81>
+                          x-parser-schema-id: <anonymous-schema-89>
                         description: Only the packages newly affected by this event.
-                        x-parser-schema-id: <anonymous-schema-80>
+                        x-parser-schema-id: <anonymous-schema-88>
                       flaggedAt:
                         type: string
                         format: date-time
                         description: The attempt instant that triggered the event.
-                        x-parser-schema-id: <anonymous-schema-82>
-                    x-parser-schema-id: <anonymous-schema-76>
-                x-parser-schema-id: <anonymous-schema-75>
+                        x-parser-schema-id: <anonymous-schema-90>
+                    x-parser-schema-id: <anonymous-schema-84>
+                x-parser-schema-id: <anonymous-schema-83>
             x-parser-schema-id: DeliveryPointFlaggedEvent
           examples:
             - name: deliveryPointFlagged
@@ -8385,9 +8984,9 @@ operations:
                   properties:
                     trackingNumber:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-74>
-                  x-parser-schema-id: <anonymous-schema-73>
-              x-parser-schema-id: <anonymous-schema-72>
+                      x-parser-schema-id: <anonymous-schema-82>
+                  x-parser-schema-id: <anonymous-schema-81>
+              x-parser-schema-id: <anonymous-schema-80>
           x-parser-schema-id: PackageReturnInitiatedEvent
         examples:
           - name: packageReturnInitiated
@@ -8512,19 +9111,19 @@ operations:
                     properties:
                       routeId:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-85>
+                        x-parser-schema-id: <anonymous-schema-93>
                       waveId:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-86>
+                        x-parser-schema-id: <anonymous-schema-94>
                       dspId:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-87>
+                        x-parser-schema-id: <anonymous-schema-95>
                       stopCount:
                         type: integer
                         minimum: 1
-                        x-parser-schema-id: <anonymous-schema-88>
-                    x-parser-schema-id: <anonymous-schema-84>
-                x-parser-schema-id: <anonymous-schema-83>
+                        x-parser-schema-id: <anonymous-schema-96>
+                    x-parser-schema-id: <anonymous-schema-92>
+                x-parser-schema-id: <anonymous-schema-91>
             x-parser-schema-id: RoutePlannedEvent
           examples:
             - name: routePlanned
@@ -8632,19 +9231,19 @@ operations:
                   properties:
                     routeId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-85>
+                      x-parser-schema-id: <anonymous-schema-93>
                     waveId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-86>
+                      x-parser-schema-id: <anonymous-schema-94>
                     dspId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-87>
+                      x-parser-schema-id: <anonymous-schema-95>
                     stopCount:
                       type: integer
                       minimum: 1
-                      x-parser-schema-id: <anonymous-schema-88>
-                  x-parser-schema-id: <anonymous-schema-84>
-              x-parser-schema-id: <anonymous-schema-83>
+                      x-parser-schema-id: <anonymous-schema-96>
+                  x-parser-schema-id: <anonymous-schema-92>
+              x-parser-schema-id: <anonymous-schema-91>
           x-parser-schema-id: RoutePlannedEvent
         examples:
           - name: routePlanned
@@ -8762,32 +9361,32 @@ operations:
                     properties:
                       loadId:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-91>
+                        x-parser-schema-id: <anonymous-schema-99>
                       departureId:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-92>
+                        x-parser-schema-id: <anonymous-schema-100>
                       destinationNodeId:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-93>
+                        x-parser-schema-id: <anonymous-schema-101>
                       nodeType:
                         type: string
                         description: >-
                           Type of the node where the arrival happened
                           (contracts-delta E3).
-                        x-parser-schema-id: <anonymous-schema-94>
+                        x-parser-schema-id: <anonymous-schema-102>
                       trackingNumbers:
                         type: array
                         items:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-96>
-                        x-parser-schema-id: <anonymous-schema-95>
+                          x-parser-schema-id: <anonymous-schema-104>
+                        x-parser-schema-id: <anonymous-schema-103>
                       arrivedAt:
                         type: string
                         format: date-time
                         description: Optional; the processing time is used when absent.
-                        x-parser-schema-id: <anonymous-schema-97>
-                    x-parser-schema-id: <anonymous-schema-90>
-                x-parser-schema-id: <anonymous-schema-89>
+                        x-parser-schema-id: <anonymous-schema-105>
+                    x-parser-schema-id: <anonymous-schema-98>
+                x-parser-schema-id: <anonymous-schema-97>
             x-parser-schema-id: LoadArrivedEvent
           examples:
             - name: loadArrived
@@ -8887,32 +9486,32 @@ operations:
                   properties:
                     loadId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-91>
+                      x-parser-schema-id: <anonymous-schema-99>
                     departureId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-92>
+                      x-parser-schema-id: <anonymous-schema-100>
                     destinationNodeId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-93>
+                      x-parser-schema-id: <anonymous-schema-101>
                     nodeType:
                       type: string
                       description: >-
                         Type of the node where the arrival happened
                         (contracts-delta E3).
-                      x-parser-schema-id: <anonymous-schema-94>
+                      x-parser-schema-id: <anonymous-schema-102>
                     trackingNumbers:
                       type: array
                       items:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-96>
-                      x-parser-schema-id: <anonymous-schema-95>
+                        x-parser-schema-id: <anonymous-schema-104>
+                      x-parser-schema-id: <anonymous-schema-103>
                     arrivedAt:
                       type: string
                       format: date-time
                       description: Optional; the processing time is used when absent.
-                      x-parser-schema-id: <anonymous-schema-97>
-                  x-parser-schema-id: <anonymous-schema-90>
-              x-parser-schema-id: <anonymous-schema-89>
+                      x-parser-schema-id: <anonymous-schema-105>
+                  x-parser-schema-id: <anonymous-schema-98>
+              x-parser-schema-id: <anonymous-schema-97>
           x-parser-schema-id: LoadArrivedEvent
         examples:
           - name: loadArrived
@@ -9032,18 +9631,18 @@ operations:
                     properties:
                       nodeId:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-100>
+                        x-parser-schema-id: <anonymous-schema-108>
                       nodeType:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-101>
+                        x-parser-schema-id: <anonymous-schema-109>
                       regionId:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-102>
+                        x-parser-schema-id: <anonymous-schema-110>
                       timezone:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-103>
-                    x-parser-schema-id: <anonymous-schema-99>
-                x-parser-schema-id: <anonymous-schema-98>
+                        x-parser-schema-id: <anonymous-schema-111>
+                    x-parser-schema-id: <anonymous-schema-107>
+                x-parser-schema-id: <anonymous-schema-106>
             x-parser-schema-id: NodeRegisteredEvent
           examples:
             - name: nodeRegistered
@@ -9134,17 +9733,17 @@ operations:
                     properties:
                       postalPrefix:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-106>
+                        x-parser-schema-id: <anonymous-schema-114>
                       deliveryStationNodeId:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-107>
+                        x-parser-schema-id: <anonymous-schema-115>
                       regionId:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-108>
+                        x-parser-schema-id: <anonymous-schema-116>
                       assignmentVersion:
                         type: integer
                         minimum: 1
-                        x-parser-schema-id: <anonymous-schema-109>
+                        x-parser-schema-id: <anonymous-schema-117>
                       deliveryMode:
                         type: string
                         enum:
@@ -9155,9 +9754,9 @@ operations:
                           The area's final-leg mode (ADR 0015); omitted means
                           NETWORK_ROUTE, and a CARRIER_HANDOFF area's packages
                           never induct here.
-                        x-parser-schema-id: <anonymous-schema-110>
-                    x-parser-schema-id: <anonymous-schema-105>
-                x-parser-schema-id: <anonymous-schema-104>
+                        x-parser-schema-id: <anonymous-schema-118>
+                    x-parser-schema-id: <anonymous-schema-113>
+                x-parser-schema-id: <anonymous-schema-112>
             x-parser-schema-id: ServiceAreaAssignedEvent
           examples:
             - name: serviceAreaAssigned
@@ -9248,18 +9847,18 @@ operations:
                   properties:
                     nodeId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-100>
+                      x-parser-schema-id: <anonymous-schema-108>
                     nodeType:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-101>
+                      x-parser-schema-id: <anonymous-schema-109>
                     regionId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-102>
+                      x-parser-schema-id: <anonymous-schema-110>
                     timezone:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-103>
-                  x-parser-schema-id: <anonymous-schema-99>
-              x-parser-schema-id: <anonymous-schema-98>
+                      x-parser-schema-id: <anonymous-schema-111>
+                  x-parser-schema-id: <anonymous-schema-107>
+              x-parser-schema-id: <anonymous-schema-106>
           x-parser-schema-id: NodeRegisteredEvent
         examples:
           - name: nodeRegistered
@@ -9349,17 +9948,17 @@ operations:
                   properties:
                     postalPrefix:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-106>
+                      x-parser-schema-id: <anonymous-schema-114>
                     deliveryStationNodeId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-107>
+                      x-parser-schema-id: <anonymous-schema-115>
                     regionId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-108>
+                      x-parser-schema-id: <anonymous-schema-116>
                     assignmentVersion:
                       type: integer
                       minimum: 1
-                      x-parser-schema-id: <anonymous-schema-109>
+                      x-parser-schema-id: <anonymous-schema-117>
                     deliveryMode:
                       type: string
                       enum:
@@ -9370,9 +9969,9 @@ operations:
                         The area's final-leg mode (ADR 0015); omitted means
                         NETWORK_ROUTE, and a CARRIER_HANDOFF area's packages
                         never induct here.
-                      x-parser-schema-id: <anonymous-schema-110>
-                  x-parser-schema-id: <anonymous-schema-105>
-              x-parser-schema-id: <anonymous-schema-104>
+                      x-parser-schema-id: <anonymous-schema-118>
+                  x-parser-schema-id: <anonymous-schema-113>
+              x-parser-schema-id: <anonymous-schema-112>
           x-parser-schema-id: ServiceAreaAssignedEvent
         examples:
           - name: serviceAreaAssigned
@@ -9492,19 +10091,19 @@ operations:
                     properties:
                       trackingNumber:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-113>
+                        x-parser-schema-id: <anonymous-schema-121>
                       assignmentId:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-114>
+                        x-parser-schema-id: <anonymous-schema-122>
                       stopKey:
                         type: string
                         description: Opaque keyed hash of the normalized address.
-                        x-parser-schema-id: <anonymous-schema-115>
+                        x-parser-schema-id: <anonymous-schema-123>
                       destinationPostalPrefix:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-116>
-                    x-parser-schema-id: <anonymous-schema-112>
-                x-parser-schema-id: <anonymous-schema-111>
+                        x-parser-schema-id: <anonymous-schema-124>
+                    x-parser-schema-id: <anonymous-schema-120>
+                x-parser-schema-id: <anonymous-schema-119>
             x-parser-schema-id: LabelIssuedEvent
           examples:
             - name: labelIssued
@@ -9598,19 +10197,19 @@ operations:
                   properties:
                     trackingNumber:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-113>
+                      x-parser-schema-id: <anonymous-schema-121>
                     assignmentId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-114>
+                      x-parser-schema-id: <anonymous-schema-122>
                     stopKey:
                       type: string
                       description: Opaque keyed hash of the normalized address.
-                      x-parser-schema-id: <anonymous-schema-115>
+                      x-parser-schema-id: <anonymous-schema-123>
                     destinationPostalPrefix:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-116>
-                  x-parser-schema-id: <anonymous-schema-112>
-              x-parser-schema-id: <anonymous-schema-111>
+                      x-parser-schema-id: <anonymous-schema-124>
+                  x-parser-schema-id: <anonymous-schema-120>
+              x-parser-schema-id: <anonymous-schema-119>
           x-parser-schema-id: LabelIssuedEvent
         examples:
           - name: labelIssued
@@ -10349,19 +10948,19 @@ components:
                 properties:
                   routeId:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-85>
+                    x-parser-schema-id: <anonymous-schema-93>
                   waveId:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-86>
+                    x-parser-schema-id: <anonymous-schema-94>
                   dspId:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-87>
+                    x-parser-schema-id: <anonymous-schema-95>
                   stopCount:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-88>
-                x-parser-schema-id: <anonymous-schema-84>
-            x-parser-schema-id: <anonymous-schema-83>
+                    x-parser-schema-id: <anonymous-schema-96>
+                x-parser-schema-id: <anonymous-schema-92>
+            x-parser-schema-id: <anonymous-schema-91>
         x-parser-schema-id: RoutePlannedEvent
       examples:
         - name: routePlanned
@@ -10778,6 +11377,153 @@ components:
               failureReason: recipient absent
               at: '2026-10-24T14:19:30Z'
       x-parser-unique-object-id: last-mile-delivery-DeliveryAttempted
+    last-mile-delivery-PackageNotAttempted:
+      name: PackageNotAttempted
+      title: Package not attempted
+      summary: A closed route left one of its packages without a delivery attempt.
+      x-no-consumer-reason: >-
+        No consumer yet - the fact is new; shipping-and-tracking may later
+        record a returned-to-station scan from it. Until a consumer declares it,
+        the package's next step is told by the events that already have readers:
+        a next-wave induction or PackageInductionDeferred.
+      description: >-
+        `type` =
+        `com.retailnetwork.logistics.last-mile-delivery.route.PackageNotAttempted`;
+        subject = the routeId, key = the routeId (the key of DeliveryAttempted,
+        so a route's facts stay ordered). Raised by CloseRoute (`POST
+        /routes/{routeId}/closures`, ADR 0021), once per package of the route
+        that has no attempt, in stop order, in the same transaction as the
+        close. It is NOT a delivery attempt: DeliveryAttempted is not raised for
+        these packages and its `outcome` vocabulary is unchanged; the package's
+        failed-attempt count is not incremented and its delivery point gets no
+        strike. In the same transaction the package is re-inducted onto the next
+        eligible wave of the station (DeliveryWaveCapacityChanged when it opens
+        a stop) or, with none, PackageInductionDeferred is raised. `closedAt` is
+        the instant the dispatcher reports; `reason` is the dispatcher's free
+        text (1-200 characters). The analytics projector acknowledges this type
+        without projecting it.
+      contentType: application/cloudevents+json
+      headers:
+        type: object
+        description: >-
+          Kafka record headers of every published message (the record key is the
+          CloudEvents subject, partitioned with kafka-go Hash).
+        required:
+          - content-type
+        properties:
+          content-type:
+            type: string
+            const: application/cloudevents+json; charset=UTF-8
+            x-parser-schema-id: <anonymous-schema-1>
+        x-parser-schema-id: KafkaHeaders
+      tags:
+        - name: route
+      payload:
+        allOf:
+          - type: object
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-2>
+              id:
+                type: string
+                description: >-
+                  UUID minted once per occurrence and stored with the outbox
+                  row.
+                x-parser-schema-id: <anonymous-schema-3>
+              source:
+                type: string
+                const: /retailnetwork/last-mile-delivery
+                x-parser-schema-id: <anonymous-schema-4>
+              type:
+                type: string
+                x-parser-schema-id: <anonymous-schema-5>
+              subject:
+                type: string
+                description: The aggregate root id; also the Kafka key.
+                x-parser-schema-id: <anonymous-schema-6>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-7>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-8>
+              dataschema:
+                type: string
+                x-parser-schema-id: <anonymous-schema-9>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            properties:
+              data:
+                type: object
+                required:
+                  - routeId
+                  - waveId
+                  - trackingNumber
+                  - stationNodeId
+                  - closedAt
+                  - reason
+                properties:
+                  routeId:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-70>
+                  waveId:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-71>
+                  trackingNumber:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-72>
+                  stationNodeId:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-73>
+                  closedAt:
+                    type: string
+                    format: date-time
+                    description: The closing instant as reported by the dispatcher.
+                    x-parser-schema-id: <anonymous-schema-74>
+                  reason:
+                    type: string
+                    minLength: 1
+                    maxLength: 200
+                    description: The dispatcher's free-text reason for closing the route.
+                    x-parser-schema-id: <anonymous-schema-75>
+                x-parser-schema-id: <anonymous-schema-69>
+            x-parser-schema-id: <anonymous-schema-68>
+        x-parser-schema-id: PackageNotAttemptedEvent
+      examples:
+        - name: packageNotAttempted
+          summary: One package a closed route never attempted.
+          payload:
+            specversion: '1.0'
+            id: 7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f
+            source: /retailnetwork/last-mile-delivery
+            type: >-
+              com.retailnetwork.logistics.last-mile-delivery.route.PackageNotAttempted
+            subject: route-81c2
+            time: '2026-10-24T19:05:00Z'
+            datacontenttype: application/json
+            dataschema: urn:retailnetwork:last-mile-delivery:events:PackageNotAttempted:v1
+            data:
+              routeId: route-81c2
+              waveId: wave-3b9f
+              trackingNumber: TRK-000125
+              stationNodeId: node-ds-01
+              closedAt: '2026-10-24T19:00:00Z'
+              reason: van breakdown
+      x-parser-unique-object-id: last-mile-delivery-PackageNotAttempted
     last-mile-delivery-StopEtaWindowAssigned:
       name: StopEtaWindowAssigned
       title: Stop ETA window assigned
@@ -11021,15 +11767,15 @@ components:
                 properties:
                   trackingNumber:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-70>
+                    x-parser-schema-id: <anonymous-schema-78>
                   assignmentId:
                     type: string
                     description: >-
                       From LabelIssued; omitted only when no label data was
                       received.
-                    x-parser-schema-id: <anonymous-schema-71>
-                x-parser-schema-id: <anonymous-schema-69>
-            x-parser-schema-id: <anonymous-schema-68>
+                    x-parser-schema-id: <anonymous-schema-79>
+                x-parser-schema-id: <anonymous-schema-77>
+            x-parser-schema-id: <anonymous-schema-76>
         x-parser-schema-id: PackageInductionDeferredEvent
       examples:
         - name: packageInductionDeferred
@@ -11132,9 +11878,9 @@ components:
                 properties:
                   trackingNumber:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-74>
-                x-parser-schema-id: <anonymous-schema-73>
-            x-parser-schema-id: <anonymous-schema-72>
+                    x-parser-schema-id: <anonymous-schema-82>
+                x-parser-schema-id: <anonymous-schema-81>
+            x-parser-schema-id: <anonymous-schema-80>
         x-parser-schema-id: PackageReturnInitiatedEvent
       examples:
         - name: packageReturnInitiated
@@ -11256,35 +12002,35 @@ components:
                   stopKey:
                     type: string
                     description: Opaque keyed hash of the address; never an address.
-                    x-parser-schema-id: <anonymous-schema-77>
+                    x-parser-schema-id: <anonymous-schema-85>
                   reason:
                     type: string
                     enum:
                       - NOT_HOME
                       - ACCESS_PROBLEM
-                    x-parser-schema-id: <anonymous-schema-78>
+                    x-parser-schema-id: <anonymous-schema-86>
                   failures:
                     type: integer
                     minimum: 2
                     maximum: 5
                     description: Strikes open at that moment.
-                    x-parser-schema-id: <anonymous-schema-79>
+                    x-parser-schema-id: <anonymous-schema-87>
                   trackingNumbers:
                     type: array
                     minItems: 1
                     maxItems: 5
                     items:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-81>
+                      x-parser-schema-id: <anonymous-schema-89>
                     description: Only the packages newly affected by this event.
-                    x-parser-schema-id: <anonymous-schema-80>
+                    x-parser-schema-id: <anonymous-schema-88>
                   flaggedAt:
                     type: string
                     format: date-time
                     description: The attempt instant that triggered the event.
-                    x-parser-schema-id: <anonymous-schema-82>
-                x-parser-schema-id: <anonymous-schema-76>
-            x-parser-schema-id: <anonymous-schema-75>
+                    x-parser-schema-id: <anonymous-schema-90>
+                x-parser-schema-id: <anonymous-schema-84>
+            x-parser-schema-id: <anonymous-schema-83>
         x-parser-schema-id: DeliveryPointFlaggedEvent
       examples:
         - name: deliveryPointFlagged
@@ -11383,32 +12129,32 @@ components:
                 properties:
                   loadId:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-91>
+                    x-parser-schema-id: <anonymous-schema-99>
                   departureId:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-92>
+                    x-parser-schema-id: <anonymous-schema-100>
                   destinationNodeId:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-93>
+                    x-parser-schema-id: <anonymous-schema-101>
                   nodeType:
                     type: string
                     description: >-
                       Type of the node where the arrival happened
                       (contracts-delta E3).
-                    x-parser-schema-id: <anonymous-schema-94>
+                    x-parser-schema-id: <anonymous-schema-102>
                   trackingNumbers:
                     type: array
                     items:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-96>
-                    x-parser-schema-id: <anonymous-schema-95>
+                      x-parser-schema-id: <anonymous-schema-104>
+                    x-parser-schema-id: <anonymous-schema-103>
                   arrivedAt:
                     type: string
                     format: date-time
                     description: Optional; the processing time is used when absent.
-                    x-parser-schema-id: <anonymous-schema-97>
-                x-parser-schema-id: <anonymous-schema-90>
-            x-parser-schema-id: <anonymous-schema-89>
+                    x-parser-schema-id: <anonymous-schema-105>
+                x-parser-schema-id: <anonymous-schema-98>
+            x-parser-schema-id: <anonymous-schema-97>
         x-parser-schema-id: LoadArrivedEvent
       examples:
         - name: loadArrived
@@ -11501,18 +12247,18 @@ components:
                 properties:
                   nodeId:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-100>
+                    x-parser-schema-id: <anonymous-schema-108>
                   nodeType:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-101>
+                    x-parser-schema-id: <anonymous-schema-109>
                   regionId:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-102>
+                    x-parser-schema-id: <anonymous-schema-110>
                   timezone:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-103>
-                x-parser-schema-id: <anonymous-schema-99>
-            x-parser-schema-id: <anonymous-schema-98>
+                    x-parser-schema-id: <anonymous-schema-111>
+                x-parser-schema-id: <anonymous-schema-107>
+            x-parser-schema-id: <anonymous-schema-106>
         x-parser-schema-id: NodeRegisteredEvent
       examples:
         - name: nodeRegistered
@@ -11603,17 +12349,17 @@ components:
                 properties:
                   postalPrefix:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-106>
+                    x-parser-schema-id: <anonymous-schema-114>
                   deliveryStationNodeId:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-107>
+                    x-parser-schema-id: <anonymous-schema-115>
                   regionId:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-108>
+                    x-parser-schema-id: <anonymous-schema-116>
                   assignmentVersion:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-109>
+                    x-parser-schema-id: <anonymous-schema-117>
                   deliveryMode:
                     type: string
                     enum:
@@ -11624,9 +12370,9 @@ components:
                       The area's final-leg mode (ADR 0015); omitted means
                       NETWORK_ROUTE, and a CARRIER_HANDOFF area's packages never
                       induct here.
-                    x-parser-schema-id: <anonymous-schema-110>
-                x-parser-schema-id: <anonymous-schema-105>
-            x-parser-schema-id: <anonymous-schema-104>
+                    x-parser-schema-id: <anonymous-schema-118>
+                x-parser-schema-id: <anonymous-schema-113>
+            x-parser-schema-id: <anonymous-schema-112>
         x-parser-schema-id: ServiceAreaAssignedEvent
       examples:
         - name: serviceAreaAssigned
@@ -11717,19 +12463,19 @@ components:
                 properties:
                   trackingNumber:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-113>
+                    x-parser-schema-id: <anonymous-schema-121>
                   assignmentId:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-114>
+                    x-parser-schema-id: <anonymous-schema-122>
                   stopKey:
                     type: string
                     description: Opaque keyed hash of the normalized address.
-                    x-parser-schema-id: <anonymous-schema-115>
+                    x-parser-schema-id: <anonymous-schema-123>
                   destinationPostalPrefix:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-116>
-                x-parser-schema-id: <anonymous-schema-112>
-            x-parser-schema-id: <anonymous-schema-111>
+                    x-parser-schema-id: <anonymous-schema-124>
+                x-parser-schema-id: <anonymous-schema-120>
+            x-parser-schema-id: <anonymous-schema-119>
         x-parser-schema-id: LabelIssuedEvent
       examples:
         - name: labelIssued
@@ -12242,19 +12988,19 @@ components:
               properties:
                 routeId:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-85>
+                  x-parser-schema-id: <anonymous-schema-93>
                 waveId:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-86>
+                  x-parser-schema-id: <anonymous-schema-94>
                 dspId:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-87>
+                  x-parser-schema-id: <anonymous-schema-95>
                 stopCount:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-88>
-              x-parser-schema-id: <anonymous-schema-84>
-          x-parser-schema-id: <anonymous-schema-83>
+                  x-parser-schema-id: <anonymous-schema-96>
+              x-parser-schema-id: <anonymous-schema-92>
+          x-parser-schema-id: <anonymous-schema-91>
       x-parser-schema-id: RoutePlannedEvent
     PackageOutForDeliveryEvent:
       allOf:
@@ -12494,6 +13240,89 @@ components:
               x-parser-schema-id: <anonymous-schema-53>
           x-parser-schema-id: <anonymous-schema-52>
       x-parser-schema-id: DeliveryAttemptedEvent
+    PackageNotAttemptedEvent:
+      allOf:
+        - type: object
+          required:
+            - specversion
+            - id
+            - source
+            - type
+            - subject
+            - time
+            - datacontenttype
+            - dataschema
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-2>
+            id:
+              type: string
+              description: UUID minted once per occurrence and stored with the outbox row.
+              x-parser-schema-id: <anonymous-schema-3>
+            source:
+              type: string
+              const: /retailnetwork/last-mile-delivery
+              x-parser-schema-id: <anonymous-schema-4>
+            type:
+              type: string
+              x-parser-schema-id: <anonymous-schema-5>
+            subject:
+              type: string
+              description: The aggregate root id; also the Kafka key.
+              x-parser-schema-id: <anonymous-schema-6>
+            time:
+              type: string
+              format: date-time
+              x-parser-schema-id: <anonymous-schema-7>
+            datacontenttype:
+              type: string
+              const: application/json
+              x-parser-schema-id: <anonymous-schema-8>
+            dataschema:
+              type: string
+              x-parser-schema-id: <anonymous-schema-9>
+          x-parser-schema-id: CloudEventEnvelope
+        - type: object
+          properties:
+            data:
+              type: object
+              required:
+                - routeId
+                - waveId
+                - trackingNumber
+                - stationNodeId
+                - closedAt
+                - reason
+              properties:
+                routeId:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-70>
+                waveId:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-71>
+                trackingNumber:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-72>
+                stationNodeId:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-73>
+                closedAt:
+                  type: string
+                  format: date-time
+                  description: The closing instant as reported by the dispatcher.
+                  x-parser-schema-id: <anonymous-schema-74>
+                reason:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                  description: The dispatcher's free-text reason for closing the route.
+                  x-parser-schema-id: <anonymous-schema-75>
+              x-parser-schema-id: <anonymous-schema-69>
+          x-parser-schema-id: <anonymous-schema-68>
+      x-parser-schema-id: PackageNotAttemptedEvent
     StopEtaWindowAssignedEvent:
       allOf:
         - type: object
@@ -12641,15 +13470,15 @@ components:
               properties:
                 trackingNumber:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-70>
+                  x-parser-schema-id: <anonymous-schema-78>
                 assignmentId:
                   type: string
                   description: >-
                     From LabelIssued; omitted only when no label data was
                     received.
-                  x-parser-schema-id: <anonymous-schema-71>
-              x-parser-schema-id: <anonymous-schema-69>
-          x-parser-schema-id: <anonymous-schema-68>
+                  x-parser-schema-id: <anonymous-schema-79>
+              x-parser-schema-id: <anonymous-schema-77>
+          x-parser-schema-id: <anonymous-schema-76>
       x-parser-schema-id: PackageInductionDeferredEvent
     PackageReturnInitiatedEvent:
       allOf:
@@ -12705,9 +13534,9 @@ components:
               properties:
                 trackingNumber:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-74>
-              x-parser-schema-id: <anonymous-schema-73>
-          x-parser-schema-id: <anonymous-schema-72>
+                  x-parser-schema-id: <anonymous-schema-82>
+              x-parser-schema-id: <anonymous-schema-81>
+          x-parser-schema-id: <anonymous-schema-80>
       x-parser-schema-id: PackageReturnInitiatedEvent
     DeliveryPointFlaggedEvent:
       allOf:
@@ -12768,35 +13597,35 @@ components:
                 stopKey:
                   type: string
                   description: Opaque keyed hash of the address; never an address.
-                  x-parser-schema-id: <anonymous-schema-77>
+                  x-parser-schema-id: <anonymous-schema-85>
                 reason:
                   type: string
                   enum:
                     - NOT_HOME
                     - ACCESS_PROBLEM
-                  x-parser-schema-id: <anonymous-schema-78>
+                  x-parser-schema-id: <anonymous-schema-86>
                 failures:
                   type: integer
                   minimum: 2
                   maximum: 5
                   description: Strikes open at that moment.
-                  x-parser-schema-id: <anonymous-schema-79>
+                  x-parser-schema-id: <anonymous-schema-87>
                 trackingNumbers:
                   type: array
                   minItems: 1
                   maxItems: 5
                   items:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-81>
+                    x-parser-schema-id: <anonymous-schema-89>
                   description: Only the packages newly affected by this event.
-                  x-parser-schema-id: <anonymous-schema-80>
+                  x-parser-schema-id: <anonymous-schema-88>
                 flaggedAt:
                   type: string
                   format: date-time
                   description: The attempt instant that triggered the event.
-                  x-parser-schema-id: <anonymous-schema-82>
-              x-parser-schema-id: <anonymous-schema-76>
-          x-parser-schema-id: <anonymous-schema-75>
+                  x-parser-schema-id: <anonymous-schema-90>
+              x-parser-schema-id: <anonymous-schema-84>
+          x-parser-schema-id: <anonymous-schema-83>
       x-parser-schema-id: DeliveryPointFlaggedEvent
     LoadArrivedEvent:
       allOf:
@@ -12853,32 +13682,32 @@ components:
               properties:
                 loadId:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-91>
+                  x-parser-schema-id: <anonymous-schema-99>
                 departureId:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-92>
+                  x-parser-schema-id: <anonymous-schema-100>
                 destinationNodeId:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-93>
+                  x-parser-schema-id: <anonymous-schema-101>
                 nodeType:
                   type: string
                   description: >-
                     Type of the node where the arrival happened (contracts-delta
                     E3).
-                  x-parser-schema-id: <anonymous-schema-94>
+                  x-parser-schema-id: <anonymous-schema-102>
                 trackingNumbers:
                   type: array
                   items:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-96>
-                  x-parser-schema-id: <anonymous-schema-95>
+                    x-parser-schema-id: <anonymous-schema-104>
+                  x-parser-schema-id: <anonymous-schema-103>
                 arrivedAt:
                   type: string
                   format: date-time
                   description: Optional; the processing time is used when absent.
-                  x-parser-schema-id: <anonymous-schema-97>
-              x-parser-schema-id: <anonymous-schema-90>
-          x-parser-schema-id: <anonymous-schema-89>
+                  x-parser-schema-id: <anonymous-schema-105>
+              x-parser-schema-id: <anonymous-schema-98>
+          x-parser-schema-id: <anonymous-schema-97>
       x-parser-schema-id: LoadArrivedEvent
     NodeRegisteredEvent:
       allOf:
@@ -12935,18 +13764,18 @@ components:
               properties:
                 nodeId:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-100>
+                  x-parser-schema-id: <anonymous-schema-108>
                 nodeType:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-101>
+                  x-parser-schema-id: <anonymous-schema-109>
                 regionId:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-102>
+                  x-parser-schema-id: <anonymous-schema-110>
                 timezone:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-103>
-              x-parser-schema-id: <anonymous-schema-99>
-          x-parser-schema-id: <anonymous-schema-98>
+                  x-parser-schema-id: <anonymous-schema-111>
+              x-parser-schema-id: <anonymous-schema-107>
+          x-parser-schema-id: <anonymous-schema-106>
       x-parser-schema-id: NodeRegisteredEvent
     ServiceAreaAssignedEvent:
       allOf:
@@ -13004,17 +13833,17 @@ components:
               properties:
                 postalPrefix:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-106>
+                  x-parser-schema-id: <anonymous-schema-114>
                 deliveryStationNodeId:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-107>
+                  x-parser-schema-id: <anonymous-schema-115>
                 regionId:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-108>
+                  x-parser-schema-id: <anonymous-schema-116>
                 assignmentVersion:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-109>
+                  x-parser-schema-id: <anonymous-schema-117>
                 deliveryMode:
                   type: string
                   enum:
@@ -13025,9 +13854,9 @@ components:
                     The area's final-leg mode (ADR 0015); omitted means
                     NETWORK_ROUTE, and a CARRIER_HANDOFF area's packages never
                     induct here.
-                  x-parser-schema-id: <anonymous-schema-110>
-              x-parser-schema-id: <anonymous-schema-105>
-          x-parser-schema-id: <anonymous-schema-104>
+                  x-parser-schema-id: <anonymous-schema-118>
+              x-parser-schema-id: <anonymous-schema-113>
+          x-parser-schema-id: <anonymous-schema-112>
       x-parser-schema-id: ServiceAreaAssignedEvent
     LabelIssuedEvent:
       allOf:
@@ -13083,19 +13912,19 @@ components:
               properties:
                 trackingNumber:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-113>
+                  x-parser-schema-id: <anonymous-schema-121>
                 assignmentId:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-114>
+                  x-parser-schema-id: <anonymous-schema-122>
                 stopKey:
                   type: string
                   description: Opaque keyed hash of the normalized address.
-                  x-parser-schema-id: <anonymous-schema-115>
+                  x-parser-schema-id: <anonymous-schema-123>
                 destinationPostalPrefix:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-116>
-              x-parser-schema-id: <anonymous-schema-112>
-          x-parser-schema-id: <anonymous-schema-111>
+                  x-parser-schema-id: <anonymous-schema-124>
+              x-parser-schema-id: <anonymous-schema-120>
+          x-parser-schema-id: <anonymous-schema-119>
       x-parser-schema-id: LabelIssuedEvent
 x-parser-spec-parsed: true
 x-parser-api-version: 3
