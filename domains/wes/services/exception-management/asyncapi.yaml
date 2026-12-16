@@ -42,7 +42,9 @@ info:
     (`DockAppointmentNoShow`, ADR 0010) and outbound-shipping
     (`PackageMissedLoad`, ADR 0011). Each consumed message opens or
     touches exactly one open case per dedup key (source type, source subject,
-    site); the source payload is frozen on the case, never re-fetched. The
+    site); the source payload is frozen on the case, never re-fetched,
+    except StagedHoldShortfall, whose open case records the latest
+    shortfall's payload (ADR 0018). The
     consumed messages below are the producers' own contracts, restated here
     and never imported.
 
@@ -118,10 +120,17 @@ channels:
               policy's `sla_minutes` for the source type. `source_payload` is
               the
 
-              frozen copy of the producer's `data` exactly as consumed: it never
+              frozen copy of the producer's `data` exactly as consumed: the
+              event
 
-              changes after open and is never re-fetched. `site_id` is null when
-              the
+              never changes, and the case's copy never changes after open,
+              except
+
+              StagedHoldShortfall, whose open case records the latest
+              shortfall's
+
+              payload (ADR 0018; no event carries that refresh). `site_id` is
+              null when the
 
               source event carries no site.
             contentType: application/cloudevents+json
@@ -517,18 +526,25 @@ channels:
             name: ExceptionEscalated
             title: Exception escalated
             summary: >-
-              The SLA clock breached; the ESCALATED flag was set (work
-              continues).
+              The SLA clock breached, or the source reported its anomaly
+              overdue; the ESCALATED flag was set (work continues).
             description: >
               `type` =
               `com.warehouse.wes.exception-management.exceptioncase.ExceptionEscalated`;
 
-              subject and key = the case id. Raised once by the bounded SLA
-              sweeper
+              subject and key = the case id. Raised at most once per case: by
+              the
 
-              when `now` passes `sla_due_at` while the case is not resolved. The
+              bounded SLA sweeper when `now` passes `sla_due_at` while the case
+              is
 
-              flag never blocks a transition and is not a state (ADR 0002).
+              not resolved, or by an `AcknowledgementDeadlineAtRisk` with
+              `phase:
+
+              OVERDUE` (ADR 0019; then `sla_due_at` may still lie in the
+              future).
+
+              The flag never blocks a transition and is not a state (ADR 0002).
             contentType: application/cloudevents+json
             tags:
               - name: exceptioncase
@@ -2491,7 +2507,10 @@ channels:
       description: |
         Both events re-fire on every sweep pass for as long as the condition
         holds: a repeat touches the open case (occurrence + 1, `lastSeenAt`),
-        never opens a second one. The CloudEvents `id` claim and the effect
+        never opens a second one. An `AcknowledgementDeadlineAtRisk` with
+        `phase: OVERDUE` also escalates the case at once (ADR 0019); when the
+        latest case was resolved before `acknowledgeBy`, it opens a new,
+        escalated case instead. The CloudEvents `id` claim and the effect
         commit in one transaction.
       tags:
         - name: consumed
@@ -2513,9 +2532,32 @@ channels:
 
               reported fact that re-fires on every sweep pass while the order is
 
-              still NEW past `acknowledgeBy`: repeats touch the open case, never
+              still NEW near or past `acknowledgeBy`: repeats touch the open
+              case,
 
-              open a second one.
+              never open a second one. `phase` (ADR 0019): `APPROACHING`, an
+              absent
+
+              phase and any unknown value only open or touch. `OVERDUE` also
+              sets
+
+              the ESCALATED flag (one `ExceptionEscalated` per case, before the
+              SLA
+
+              breach if need be); the flag is never cleared, so a later
+
+              `APPROACHING` does not de-escalate. An `OVERDUE` fact for a key
+              whose
+
+              latest case was RESOLVED strictly before `acknowledgeBy` opens a
+              new,
+
+              escalated case (a resolved case never reopens); resolved at or
+              after
+
+              `acknowledgeBy`, the case is only touched. An `OVERDUE` fact whose
+
+              `acknowledgeBy` is not an RFC 3339 instant is dead-lettered.
             contentType: application/cloudevents+json
             tags:
               - name: consumed
@@ -2585,10 +2627,17 @@ channels:
                           type: string
                           format: date-time
                           x-parser-schema-id: <anonymous-schema-86>
+                        phase:
+                          type: string
+                          description: >-
+                            APPROACHING or OVERDUE (ADR 0019). Absent on events
+                            published before the producer added it; absent or
+                            unknown = touch only.
+                          x-parser-schema-id: <anonymous-schema-87>
                         at:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-87>
+                          x-parser-schema-id: <anonymous-schema-88>
                       x-parser-schema-id: <anonymous-schema-83>
                   x-parser-schema-id: <anonymous-schema-82>
               x-parser-schema-id: AcknowledgementDeadlineAtRiskEvent
@@ -2695,29 +2744,29 @@ channels:
                       properties:
                         networkRef:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-90>
+                          x-parser-schema-id: <anonymous-schema-91>
                         siteId:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-91>
+                          x-parser-schema-id: <anonymous-schema-92>
                         localOrderId:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-92>
+                          x-parser-schema-id: <anonymous-schema-93>
                         acknowledgeBy:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-93>
+                          x-parser-schema-id: <anonymous-schema-94>
                         answer:
                           type: string
                           enum:
                             - CANCELLED
                             - NOT_FOUND
-                          x-parser-schema-id: <anonymous-schema-94>
+                          x-parser-schema-id: <anonymous-schema-95>
                         at:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-95>
-                      x-parser-schema-id: <anonymous-schema-89>
-                  x-parser-schema-id: <anonymous-schema-88>
+                          x-parser-schema-id: <anonymous-schema-96>
+                      x-parser-schema-id: <anonymous-schema-90>
+                  x-parser-schema-id: <anonymous-schema-89>
               x-parser-schema-id: OrphanedHoldCancelledEvent
             examples:
               - name: orphanedHoldCancelled
@@ -2846,18 +2895,18 @@ channels:
                   properties:
                     order_id:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-98>
+                      x-parser-schema-id: <anonymous-schema-99>
                     cpt_id_old:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-99>
+                      x-parser-schema-id: <anonymous-schema-100>
                     cpt_id_new:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-100>
+                      x-parser-schema-id: <anonymous-schema-101>
                     reason:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-101>
-                  x-parser-schema-id: <anonymous-schema-97>
-              x-parser-schema-id: <anonymous-schema-96>
+                      x-parser-schema-id: <anonymous-schema-102>
+                  x-parser-schema-id: <anonymous-schema-98>
+              x-parser-schema-id: <anonymous-schema-97>
           x-parser-schema-id: OrderRepromisedEvent
         examples:
           - name: orderRepromised
@@ -2986,27 +3035,27 @@ channels:
                   properties:
                     receipt_id:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-104>
+                      x-parser-schema-id: <anonymous-schema-105>
                     line_no:
                       type: integer
                       minimum: 1
-                      x-parser-schema-id: <anonymous-schema-105>
+                      x-parser-schema-id: <anonymous-schema-106>
                     sku:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-106>
+                      x-parser-schema-id: <anonymous-schema-107>
                     quantity:
                       type: integer
                       minimum: 1
-                      x-parser-schema-id: <anonymous-schema-107>
+                      x-parser-schema-id: <anonymous-schema-108>
                     site_id:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-108>
+                      x-parser-schema-id: <anonymous-schema-109>
                     received_at:
                       type: string
                       format: date-time
-                      x-parser-schema-id: <anonymous-schema-109>
-                  x-parser-schema-id: <anonymous-schema-103>
-              x-parser-schema-id: <anonymous-schema-102>
+                      x-parser-schema-id: <anonymous-schema-110>
+                  x-parser-schema-id: <anonymous-schema-104>
+              x-parser-schema-id: <anonymous-schema-103>
           x-parser-schema-id: UnexpectedReturnReceivedEvent
         examples:
           - name: unexpectedReturn
@@ -3140,29 +3189,29 @@ channels:
                   properties:
                     receipt_id:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-112>
+                      x-parser-schema-id: <anonymous-schema-113>
                     sscc:
                       type: string
                       description: >-
                         The carton's SSCC-18; absent when the discrepancy is not
                         about one carton.
-                      x-parser-schema-id: <anonymous-schema-113>
+                      x-parser-schema-id: <anonymous-schema-114>
                     kind:
                       type: string
                       description: Open string; unknown kinds route to problem-solve.
-                      x-parser-schema-id: <anonymous-schema-114>
+                      x-parser-schema-id: <anonymous-schema-115>
                     expected:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-115>
+                      x-parser-schema-id: <anonymous-schema-116>
                     actual:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-116>
+                      x-parser-schema-id: <anonymous-schema-117>
                     at:
                       type: string
                       format: date-time
-                      x-parser-schema-id: <anonymous-schema-117>
-                  x-parser-schema-id: <anonymous-schema-111>
-              x-parser-schema-id: <anonymous-schema-110>
+                      x-parser-schema-id: <anonymous-schema-118>
+                  x-parser-schema-id: <anonymous-schema-112>
+              x-parser-schema-id: <anonymous-schema-111>
           x-parser-schema-id: CartonDiscrepancyRaisedEvent
         examples:
           - name: caseQtyMismatch
@@ -3282,20 +3331,20 @@ channels:
                       properties:
                         visit_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-120>
+                          x-parser-schema-id: <anonymous-schema-121>
                         site_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-121>
+                          x-parser-schema-id: <anonymous-schema-122>
                         carrier_scac:
                           type:
                             - string
                             - 'null'
-                          x-parser-schema-id: <anonymous-schema-122>
+                          x-parser-schema-id: <anonymous-schema-123>
                         appointment_id:
                           type:
                             - string
                             - 'null'
-                          x-parser-schema-id: <anonymous-schema-123>
+                          x-parser-schema-id: <anonymous-schema-124>
                         reason:
                           type: string
                           description: >-
@@ -3303,13 +3352,13 @@ channels:
                             SEAL_MISMATCH, TRAILER_ALREADY_ON_SITE or
                             SITE_REQUEST; kept in the frozen payload, not routed
                             on.
-                          x-parser-schema-id: <anonymous-schema-124>
+                          x-parser-schema-id: <anonymous-schema-125>
                         rejected_at:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-125>
-                      x-parser-schema-id: <anonymous-schema-119>
-                  x-parser-schema-id: <anonymous-schema-118>
+                          x-parser-schema-id: <anonymous-schema-126>
+                      x-parser-schema-id: <anonymous-schema-120>
+                  x-parser-schema-id: <anonymous-schema-119>
               x-parser-schema-id: VisitRejectedEvent
             examples:
               - name: sealMismatch
@@ -3408,31 +3457,31 @@ channels:
                       properties:
                         trailer_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-128>
+                          x-parser-schema-id: <anonymous-schema-129>
                         site_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-129>
+                          x-parser-schema-id: <anonymous-schema-130>
                         appointment_id:
                           type:
                             - string
                             - 'null'
-                          x-parser-schema-id: <anonymous-schema-130>
+                          x-parser-schema-id: <anonymous-schema-131>
                         expected_seal_number:
                           type:
                             - string
                             - 'null'
-                          x-parser-schema-id: <anonymous-schema-131>
+                          x-parser-schema-id: <anonymous-schema-132>
                         found_seal_number:
                           type:
                             - string
                             - 'null'
-                          x-parser-schema-id: <anonymous-schema-132>
+                          x-parser-schema-id: <anonymous-schema-133>
                         raised_at:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-133>
-                      x-parser-schema-id: <anonymous-schema-127>
-                  x-parser-schema-id: <anonymous-schema-126>
+                          x-parser-schema-id: <anonymous-schema-134>
+                      x-parser-schema-id: <anonymous-schema-128>
+                  x-parser-schema-id: <anonymous-schema-127>
               x-parser-schema-id: SealExceptionRaisedEvent
             examples:
               - name: sealMismatch
@@ -3531,31 +3580,31 @@ channels:
                       properties:
                         trailer_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-136>
+                          x-parser-schema-id: <anonymous-schema-137>
                         site_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-137>
+                          x-parser-schema-id: <anonymous-schema-138>
                         kind:
                           type: string
                           description: >-
                             The trailer kind whose threshold was crossed
                             (DRY_VAN, REEFER, FLATBED, CONTAINER).
-                          x-parser-schema-id: <anonymous-schema-138>
+                          x-parser-schema-id: <anonymous-schema-139>
                         dwell_minutes:
                           type: integer
                           minimum: 0
-                          x-parser-schema-id: <anonymous-schema-139>
+                          x-parser-schema-id: <anonymous-schema-140>
                         threshold_minutes:
                           type: integer
                           minimum: 0
-                          x-parser-schema-id: <anonymous-schema-140>
+                          x-parser-schema-id: <anonymous-schema-141>
                         location_code:
                           type:
                             - string
                             - 'null'
-                          x-parser-schema-id: <anonymous-schema-141>
-                      x-parser-schema-id: <anonymous-schema-135>
-                  x-parser-schema-id: <anonymous-schema-134>
+                          x-parser-schema-id: <anonymous-schema-142>
+                      x-parser-schema-id: <anonymous-schema-136>
+                  x-parser-schema-id: <anonymous-schema-135>
               x-parser-schema-id: TrailerDwellExceededEvent
             examples:
               - name: dryVan
@@ -3658,14 +3707,14 @@ channels:
                       properties:
                         yard_check_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-144>
+                          x-parser-schema-id: <anonymous-schema-145>
                         site_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-145>
+                          x-parser-schema-id: <anonymous-schema-146>
                         closed_at:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-146>
+                          x-parser-schema-id: <anonymous-schema-147>
                         discrepancies:
                           type: array
                           description: One case per entry. May be empty (a clean check).
@@ -3680,24 +3729,24 @@ channels:
                                 description: >-
                                   MISSING, UNEXPECTED or WRONG_LOCATION today;
                                   any non-blank string is accepted.
-                                x-parser-schema-id: <anonymous-schema-149>
+                                x-parser-schema-id: <anonymous-schema-150>
                               location_code:
                                 type: string
-                                x-parser-schema-id: <anonymous-schema-150>
+                                x-parser-schema-id: <anonymous-schema-151>
                               trailer_id:
                                 type:
                                   - string
                                   - 'null'
-                                x-parser-schema-id: <anonymous-schema-151>
+                                x-parser-schema-id: <anonymous-schema-152>
                               unit_number:
                                 type:
                                   - string
                                   - 'null'
-                                x-parser-schema-id: <anonymous-schema-152>
-                            x-parser-schema-id: <anonymous-schema-148>
-                          x-parser-schema-id: <anonymous-schema-147>
-                      x-parser-schema-id: <anonymous-schema-143>
-                  x-parser-schema-id: <anonymous-schema-142>
+                                x-parser-schema-id: <anonymous-schema-153>
+                            x-parser-schema-id: <anonymous-schema-149>
+                          x-parser-schema-id: <anonymous-schema-148>
+                      x-parser-schema-id: <anonymous-schema-144>
+                  x-parser-schema-id: <anonymous-schema-143>
               x-parser-schema-id: YardCheckClosedEvent
             examples:
               - name: twoFindings
@@ -3820,34 +3869,34 @@ channels:
                   properties:
                     appointment_id:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-155>
+                      x-parser-schema-id: <anonymous-schema-156>
                     site_id:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-156>
+                      x-parser-schema-id: <anonymous-schema-157>
                     door_code:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-157>
+                      x-parser-schema-id: <anonymous-schema-158>
                     direction:
                       type: string
                       enum:
                         - INBOUND
                         - OUTBOUND
-                      x-parser-schema-id: <anonymous-schema-158>
+                      x-parser-schema-id: <anonymous-schema-159>
                     carrier_scac:
                       type:
                         - string
                         - 'null'
-                      x-parser-schema-id: <anonymous-schema-159>
+                      x-parser-schema-id: <anonymous-schema-160>
                     window_end:
                       type: string
                       format: date-time
-                      x-parser-schema-id: <anonymous-schema-160>
+                      x-parser-schema-id: <anonymous-schema-161>
                     version:
                       type: integer
                       minimum: 1
-                      x-parser-schema-id: <anonymous-schema-161>
-                  x-parser-schema-id: <anonymous-schema-154>
-              x-parser-schema-id: <anonymous-schema-153>
+                      x-parser-schema-id: <anonymous-schema-162>
+                  x-parser-schema-id: <anonymous-schema-155>
+              x-parser-schema-id: <anonymous-schema-154>
           x-parser-schema-id: DockAppointmentNoShowEvent
         examples:
           - name: inbound
@@ -3974,17 +4023,17 @@ channels:
                         container_id:
                           type: string
                           description: The held container; the dedup subject.
-                          x-parser-schema-id: <anonymous-schema-164>
+                          x-parser-schema-id: <anonymous-schema-165>
                         transport_order_id:
                           type: string
                           description: >-
                             The transport whose leg found the problem; may name
                             an internal clarification move.
-                          x-parser-schema-id: <anonymous-schema-165>
+                          x-parser-schema-id: <anonymous-schema-166>
                         transport_request_id:
                           type: string
                           description: Absent for an internal clarification move.
-                          x-parser-schema-id: <anonymous-schema-166>
+                          x-parser-schema-id: <anonymous-schema-167>
                         reason:
                           type: string
                           enum:
@@ -3994,22 +4043,22 @@ channels:
                             - CONTAINER_NOT_AT_PORT
                             - STORAGE_MAP_MISMATCH
                             - CONTAINER_ON_FAILED_ROBOT
-                          x-parser-schema-id: <anonymous-schema-167>
+                          x-parser-schema-id: <anonymous-schema-168>
                         scanned_container_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-168>
+                          x-parser-schema-id: <anonymous-schema-169>
                         detected_at_location:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-169>
+                          x-parser-schema-id: <anonymous-schema-170>
                         clarification_point:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-170>
+                          x-parser-schema-id: <anonymous-schema-171>
                         sent_at:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-171>
-                      x-parser-schema-id: <anonymous-schema-163>
-                  x-parser-schema-id: <anonymous-schema-162>
+                          x-parser-schema-id: <anonymous-schema-172>
+                      x-parser-schema-id: <anonymous-schema-164>
+                  x-parser-schema-id: <anonymous-schema-163>
               x-parser-schema-id: ContainerSentToClarificationEvent
             examples:
               - name: mismatch
@@ -4119,13 +4168,13 @@ channels:
                         transport_order_id:
                           type: string
                           description: The failed order; the dedup subject.
-                          x-parser-schema-id: <anonymous-schema-174>
+                          x-parser-schema-id: <anonymous-schema-175>
                         transport_request_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-175>
+                          x-parser-schema-id: <anonymous-schema-176>
                         container_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-176>
+                          x-parser-schema-id: <anonymous-schema-177>
                         purpose:
                           type: string
                           enum:
@@ -4134,7 +4183,7 @@ channels:
                             - REPLENISH
                             - OUTBOUND
                             - RETURN
-                          x-parser-schema-id: <anonymous-schema-177>
+                          x-parser-schema-id: <anonymous-schema-178>
                         reason:
                           type: string
                           enum:
@@ -4142,19 +4191,19 @@ channels:
                             - SUBSYSTEM_FAULT
                             - CANCELLED
                             - TIMEOUT
-                          x-parser-schema-id: <anonymous-schema-178>
+                          x-parser-schema-id: <anonymous-schema-179>
                         subsystem_reason:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-179>
+                          x-parser-schema-id: <anonymous-schema-180>
                         container_location:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-180>
+                          x-parser-schema-id: <anonymous-schema-181>
                         failed_at:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-181>
-                      x-parser-schema-id: <anonymous-schema-173>
-                  x-parser-schema-id: <anonymous-schema-172>
+                          x-parser-schema-id: <anonymous-schema-182>
+                      x-parser-schema-id: <anonymous-schema-174>
+                  x-parser-schema-id: <anonymous-schema-173>
               x-parser-schema-id: TransportFailedEvent
             examples:
               - name: subsystem-fault
@@ -4211,8 +4260,14 @@ channels:
         a closing disposition (`RELEASE`, `RETURN_TO_VENDOR`, `SCRAP`) or a
         release auto-resolves it with the outcome in the resolution note,
         while a `REWORK` disposition keeps the unit held and the case open
-        (the arrival is recorded as an occurrence). The CloudEvents `id`
-        claim and the effect commit in one transaction.
+        (the arrival is recorded as an occurrence). A `StagedHoldShortfall`
+        opens or touches the case of its receipt line (`receipt_id` and
+        `line_no`, not the SKU subject). Each shortfall is its own decision
+        (one per hold): on an open case the touch records the latest payload,
+        and after the case is resolved the next shortfall opens a new case. A
+        payload with no receipt id or no positive line number is
+        dead-lettered. The CloudEvents `id` claim and
+        the effect commit in one transaction.
       tags:
         - name: consumed
       message:
@@ -4296,19 +4351,19 @@ channels:
                         bin_id:
                           type: string
                           description: The bin whose count did not match system records.
-                          x-parser-schema-id: <anonymous-schema-184>
+                          x-parser-schema-id: <anonymous-schema-185>
                         counted:
                           type: integer
                           minimum: 0
                           description: Quantity physically counted in the bin.
-                          x-parser-schema-id: <anonymous-schema-185>
+                          x-parser-schema-id: <anonymous-schema-186>
                         system:
                           type: integer
                           minimum: 0
                           description: Quantity the system believed was in the bin.
-                          x-parser-schema-id: <anonymous-schema-186>
-                      x-parser-schema-id: <anonymous-schema-183>
-                  x-parser-schema-id: <anonymous-schema-182>
+                          x-parser-schema-id: <anonymous-schema-187>
+                      x-parser-schema-id: <anonymous-schema-184>
+                  x-parser-schema-id: <anonymous-schema-183>
               x-parser-schema-id: DiscrepancyDetectedEvent
             examples:
               - name: binCountShort
@@ -4409,21 +4464,21 @@ channels:
                         stock_unit_id:
                           type: string
                           description: The StockUnit flagged Unlocated.
-                          x-parser-schema-id: <anonymous-schema-189>
+                          x-parser-schema-id: <anonymous-schema-190>
                         sku:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-190>
+                          x-parser-schema-id: <anonymous-schema-191>
                         bin_id:
                           type: string
                           description: The bin the stock was believed to be in.
-                          x-parser-schema-id: <anonymous-schema-191>
+                          x-parser-schema-id: <anonymous-schema-192>
                         quantity:
                           type: integer
                           minimum: 1
                           description: Quantity that could not be accounted for.
-                          x-parser-schema-id: <anonymous-schema-192>
-                      x-parser-schema-id: <anonymous-schema-188>
-                  x-parser-schema-id: <anonymous-schema-187>
+                          x-parser-schema-id: <anonymous-schema-193>
+                      x-parser-schema-id: <anonymous-schema-189>
+                  x-parser-schema-id: <anonymous-schema-188>
               x-parser-schema-id: ItemUnlocatedEvent
             examples:
               - name: shortCountUnlocatedStock
@@ -4443,6 +4498,186 @@ channels:
                     bin_id: A-12-3
                     quantity: 3
             messageId: inventory-storage-ItemUnlocated
+          - name: StagedHoldShortfall
+            title: StagedHoldShortfall (consumed, inventory-storage)
+            summary: >-
+              A receiving hold asked for more units than were still staged; a
+              person decides about the rest.
+            description: >
+              `type` =
+              `com.warehouse.wms.inventory-storage.stock.StagedHoldShortfall`,
+
+              source `/warehouse/inventory-storage`, dataschema
+
+              `urn:warehouse:inventory-storage:events:StagedHoldShortfall:v1`.
+
+              Subject and Kafka key = the SKU. The case is keyed on the held
+              receipt
+
+              line, `<receipt_id>/<line_no>`, with an empty site (ADR 0018). The
+
+              producer raises one shortfall per hold, so each is its own
+              decision:
+
+              a shortfall for an OPEN case touches it and the case records this
+
+              payload (the latest quantities); a shortfall for a line whose
+              latest
+
+              case is RESOLVED opens a new case. Unknown fields are ignored.
+            contentType: application/cloudevents+json
+            tags:
+              - name: consumed
+            payload:
+              allOf:
+                - type: object
+                  required:
+                    - specversion
+                    - id
+                    - source
+                    - type
+                    - subject
+                    - time
+                    - datacontenttype
+                    - dataschema
+                    - data
+                  properties:
+                    specversion:
+                      type: string
+                      const: '1.0'
+                      x-parser-schema-id: <anonymous-schema-1>
+                    id:
+                      type: string
+                      format: uuid
+                      x-parser-schema-id: <anonymous-schema-2>
+                    source:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-3>
+                    type:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-4>
+                    subject:
+                      type: string
+                      description: >-
+                        The aggregate instance id (the case id for case events;
+                        the source type for the policy event).
+                      x-parser-schema-id: <anonymous-schema-5>
+                    time:
+                      type: string
+                      format: date-time
+                      x-parser-schema-id: <anonymous-schema-6>
+                    datacontenttype:
+                      type: string
+                      const: application/json
+                      x-parser-schema-id: <anonymous-schema-7>
+                    dataschema:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-8>
+                  x-parser-schema-id: CloudEventEnvelope
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      required:
+                        - sku
+                        - reason
+                        - receipt_id
+                        - asn_number
+                        - line_no
+                        - requested_quantity
+                        - moved_quantity
+                        - shortfall_quantity
+                        - at
+                      properties:
+                        sku:
+                          type: string
+                          description: The SKU of the held line (the subject).
+                          x-parser-schema-id: <anonymous-schema-196>
+                        owner_ref:
+                          type: string
+                          description: Owner of the stock; absent for fleet-owned stock.
+                          x-parser-schema-id: <anonymous-schema-197>
+                        reason:
+                          type: string
+                          enum:
+                            - QC_PENDING
+                            - SUSPECT
+                          description: The receiving hold reason.
+                          x-parser-schema-id: <anonymous-schema-198>
+                        receipt_id:
+                          type: string
+                          description: >-
+                            The inbound receipt of the held line (first part of
+                            the case subject).
+                          x-parser-schema-id: <anonymous-schema-199>
+                        asn_number:
+                          type: string
+                          description: The ASN of the receipt.
+                          x-parser-schema-id: <anonymous-schema-200>
+                        line_no:
+                          type: integer
+                          minimum: 1
+                          description: The receipt line (second part of the case subject).
+                          x-parser-schema-id: <anonymous-schema-201>
+                        requested_quantity:
+                          type: integer
+                          minimum: 1
+                          description: Good units the hold named.
+                          x-parser-schema-id: <anonymous-schema-202>
+                        moved_quantity:
+                          type: integer
+                          minimum: 0
+                          description: >-
+                            Units that were still staged and moved into held
+                            stock.
+                          x-parser-schema-id: <anonymous-schema-203>
+                        shortfall_quantity:
+                          type: integer
+                          minimum: 1
+                          description: Units not held (already stowed or never staged).
+                          x-parser-schema-id: <anonymous-schema-204>
+                        held_unit_id:
+                          type: string
+                          description: >-
+                            The held unit the moved units went to; absent when
+                            nothing moved.
+                          x-parser-schema-id: <anonymous-schema-205>
+                        at:
+                          type: string
+                          format: date-time
+                          x-parser-schema-id: <anonymous-schema-206>
+                      x-parser-schema-id: <anonymous-schema-195>
+                  x-parser-schema-id: <anonymous-schema-194>
+              x-parser-schema-id: StagedHoldShortfallEvent
+            examples:
+              - name: partlyStowed
+                summary: >-
+                  Two of five held units were still staged; three were already
+                  stowed.
+                payload:
+                  specversion: '1.0'
+                  id: 0b7c4a1e-2f3d-4e5a-8b6c-7d8e9f0a1b2c
+                  source: /warehouse/inventory-storage
+                  type: >-
+                    com.warehouse.wms.inventory-storage.stock.StagedHoldShortfall
+                  subject: SKU-1
+                  time: '2026-08-21T22:00:00Z'
+                  datacontenttype: application/json
+                  dataschema: >-
+                    urn:warehouse:inventory-storage:events:StagedHoldShortfall:v1
+                  data:
+                    sku: SKU-1
+                    owner_ref: seller-a
+                    reason: SUSPECT
+                    receipt_id: R-1
+                    asn_number: ASN-1
+                    line_no: 2
+                    requested_quantity: 5
+                    moved_quantity: 2
+                    shortfall_quantity: 3
+                    held_unit_id: hu-1
+                    at: '2026-08-21T22:00:00Z'
+            messageId: inventory-storage-StagedHoldShortfall
           - name: StockHeld
             title: StockHeld (consumed, inventory-storage)
             summary: >-
@@ -4531,16 +4766,16 @@ channels:
                         held_unit_id:
                           type: string
                           description: The held unit id (the subject).
-                          x-parser-schema-id: <anonymous-schema-195>
+                          x-parser-schema-id: <anonymous-schema-209>
                         sku:
                           type: string
                           description: The SKU held.
-                          x-parser-schema-id: <anonymous-schema-196>
+                          x-parser-schema-id: <anonymous-schema-210>
                         quantity:
                           type: integer
                           minimum: 1
                           description: Eaches held.
-                          x-parser-schema-id: <anonymous-schema-197>
+                          x-parser-schema-id: <anonymous-schema-211>
                         reason:
                           type: string
                           enum:
@@ -4549,37 +4784,37 @@ channels:
                             - SUSPECT
                             - OTHER
                           description: Why it is held.
-                          x-parser-schema-id: <anonymous-schema-198>
+                          x-parser-schema-id: <anonymous-schema-212>
                         receipt_id:
                           type: string
                           description: The inbound receipt the quantity came from.
-                          x-parser-schema-id: <anonymous-schema-199>
+                          x-parser-schema-id: <anonymous-schema-213>
                         asn_number:
                           type: string
                           description: The ASN of the receipt.
-                          x-parser-schema-id: <anonymous-schema-200>
+                          x-parser-schema-id: <anonymous-schema-214>
                         line_no:
                           type: integer
                           minimum: 1
                           description: The receipt line.
-                          x-parser-schema-id: <anonymous-schema-201>
+                          x-parser-schema-id: <anonymous-schema-215>
                         owner_ref:
                           type: string
                           description: Owner of the stock. Omitted for fleet-owned stock.
-                          x-parser-schema-id: <anonymous-schema-202>
+                          x-parser-schema-id: <anonymous-schema-216>
                         sscc:
                           type: string
                           description: >-
                             The carton SSCC of the line. Omitted when it had
                             none.
-                          x-parser-schema-id: <anonymous-schema-203>
+                          x-parser-schema-id: <anonymous-schema-217>
                         held_at:
                           type: string
                           format: date-time
                           description: When the unit was held.
-                          x-parser-schema-id: <anonymous-schema-204>
-                      x-parser-schema-id: <anonymous-schema-194>
-                  x-parser-schema-id: <anonymous-schema-193>
+                          x-parser-schema-id: <anonymous-schema-218>
+                      x-parser-schema-id: <anonymous-schema-208>
+                  x-parser-schema-id: <anonymous-schema-207>
               x-parser-schema-id: StockHeldEvent
             examples:
               - name: damagedLineHeld
@@ -4696,36 +4931,36 @@ channels:
                         held_unit_id:
                           type: string
                           description: The held unit id (the subject).
-                          x-parser-schema-id: <anonymous-schema-207>
+                          x-parser-schema-id: <anonymous-schema-221>
                         sku:
                           type: string
                           description: The SKU held.
-                          x-parser-schema-id: <anonymous-schema-208>
+                          x-parser-schema-id: <anonymous-schema-222>
                         quantity:
                           type: integer
                           minimum: 1
                           description: Eaches released.
-                          x-parser-schema-id: <anonymous-schema-209>
+                          x-parser-schema-id: <anonymous-schema-223>
                         receipt_id:
                           type: string
                           description: The inbound receipt the quantity came from.
-                          x-parser-schema-id: <anonymous-schema-210>
+                          x-parser-schema-id: <anonymous-schema-224>
                         asn_number:
                           type: string
                           description: The ASN of the receipt.
-                          x-parser-schema-id: <anonymous-schema-211>
+                          x-parser-schema-id: <anonymous-schema-225>
                         line_no:
                           type: integer
                           minimum: 1
                           description: The receipt line.
-                          x-parser-schema-id: <anonymous-schema-212>
+                          x-parser-schema-id: <anonymous-schema-226>
                         released_at:
                           type: string
                           format: date-time
                           description: When the unit was released.
-                          x-parser-schema-id: <anonymous-schema-213>
-                      x-parser-schema-id: <anonymous-schema-206>
-                  x-parser-schema-id: <anonymous-schema-205>
+                          x-parser-schema-id: <anonymous-schema-227>
+                      x-parser-schema-id: <anonymous-schema-220>
+                  x-parser-schema-id: <anonymous-schema-219>
               x-parser-schema-id: StockReleasedEvent
             examples:
               - name: releasedBackToStock
@@ -4836,16 +5071,16 @@ channels:
                         held_unit_id:
                           type: string
                           description: The held unit id (the subject).
-                          x-parser-schema-id: <anonymous-schema-216>
+                          x-parser-schema-id: <anonymous-schema-230>
                         sku:
                           type: string
                           description: The SKU held.
-                          x-parser-schema-id: <anonymous-schema-217>
+                          x-parser-schema-id: <anonymous-schema-231>
                         quantity:
                           type: integer
                           minimum: 1
                           description: Eaches dispositioned.
-                          x-parser-schema-id: <anonymous-schema-218>
+                          x-parser-schema-id: <anonymous-schema-232>
                         disposition:
                           type: string
                           enum:
@@ -4854,7 +5089,7 @@ channels:
                             - SCRAP
                             - REWORK
                           description: The decision.
-                          x-parser-schema-id: <anonymous-schema-219>
+                          x-parser-schema-id: <anonymous-schema-233>
                         reason:
                           type: string
                           enum:
@@ -4863,27 +5098,27 @@ channels:
                             - SUSPECT
                             - OTHER
                           description: The hold reason after the decision.
-                          x-parser-schema-id: <anonymous-schema-220>
+                          x-parser-schema-id: <anonymous-schema-234>
                         receipt_id:
                           type: string
                           description: The inbound receipt the quantity came from.
-                          x-parser-schema-id: <anonymous-schema-221>
+                          x-parser-schema-id: <anonymous-schema-235>
                         asn_number:
                           type: string
                           description: The ASN of the receipt.
-                          x-parser-schema-id: <anonymous-schema-222>
+                          x-parser-schema-id: <anonymous-schema-236>
                         line_no:
                           type: integer
                           minimum: 1
                           description: The receipt line.
-                          x-parser-schema-id: <anonymous-schema-223>
+                          x-parser-schema-id: <anonymous-schema-237>
                         decided_at:
                           type: string
                           format: date-time
                           description: When it was decided.
-                          x-parser-schema-id: <anonymous-schema-224>
-                      x-parser-schema-id: <anonymous-schema-215>
-                  x-parser-schema-id: <anonymous-schema-214>
+                          x-parser-schema-id: <anonymous-schema-238>
+                      x-parser-schema-id: <anonymous-schema-229>
+                  x-parser-schema-id: <anonymous-schema-228>
               x-parser-schema-id: StockDispositionedEvent
             examples:
               - name: returnedToVendor
@@ -4910,6 +5145,261 @@ channels:
                     line_no: 2
                     decided_at: '2026-11-12T10:30:00Z'
             messageId: inventory-storage-StockDispositioned
+  warehouse.asrs-control.events:
+    description: The integration topic. Written by the outbox relay; key = subject.
+    x-eventcatalog-channel-version: 1.0.0
+    subscribe:
+      operationId: consumeAsrsControlEvents
+      summary: Consume blocked and released storage positions.
+      description: |
+        A `StoragePositionBlocked` opens or touches one case per `block_id`
+        (the producer never publishes the rack position; a re-block takes a
+        new id). A `StoragePositionUnblocked` auto-resolves that case; with no
+        case (it overtook its Blocked, or the block predates this consumer)
+        it opens nothing and is committed past at INFO. A payload without
+        `block_id` is dead-lettered. The CloudEvents `id` claim and the effect
+        commit in one transaction.
+      tags:
+        - name: consumed
+      message:
+        oneOf:
+          - name: StoragePositionBlocked
+            title: StoragePositionBlocked (consumed, asrs-control)
+            summary: >-
+              A storage map mismatch took a rack position out of use until an
+              operator releases it.
+            description: >
+              `type` =
+              `com.warehouse.wes.asrs-control.positionblock.StoragePositionBlocked`,
+
+              source `/warehouse/asrs-control`, dataschema
+
+              `urn:warehouse:asrs-control:events:StoragePositionBlocked:v1`.
+              Subject
+
+              and Kafka key = the opaque `block_id`, which keys the case (empty
+              site,
+
+              ADR 0020). Unknown fields are ignored.
+            contentType: application/cloudevents+json
+            tags:
+              - name: consumed
+            payload:
+              allOf:
+                - type: object
+                  required:
+                    - specversion
+                    - id
+                    - source
+                    - type
+                    - subject
+                    - time
+                    - datacontenttype
+                    - dataschema
+                    - data
+                  properties:
+                    specversion:
+                      type: string
+                      const: '1.0'
+                      x-parser-schema-id: <anonymous-schema-1>
+                    id:
+                      type: string
+                      format: uuid
+                      x-parser-schema-id: <anonymous-schema-2>
+                    source:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-3>
+                    type:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-4>
+                    subject:
+                      type: string
+                      description: >-
+                        The aggregate instance id (the case id for case events;
+                        the source type for the policy event).
+                      x-parser-schema-id: <anonymous-schema-5>
+                    time:
+                      type: string
+                      format: date-time
+                      x-parser-schema-id: <anonymous-schema-6>
+                    datacontenttype:
+                      type: string
+                      const: application/json
+                      x-parser-schema-id: <anonymous-schema-7>
+                    dataschema:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-8>
+                  x-parser-schema-id: CloudEventEnvelope
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      required:
+                        - block_id
+                        - asrs_id
+                        - storage_job_id
+                        - reason
+                        - blocked_at
+                      properties:
+                        block_id:
+                          type: string
+                          description: >-
+                            Opaque id of the position block (the case subject).
+                            Not a rack position.
+                          x-parser-schema-id: <anonymous-schema-241>
+                        asrs_id:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-242>
+                        storage_job_id:
+                          type: string
+                          description: The storage job whose PLC report found the mismatch.
+                          x-parser-schema-id: <anonymous-schema-243>
+                        reason:
+                          type: string
+                          description: >-
+                            The PLC reason (POSITION_OCCUPIED,
+                            CONTAINER_NOT_AT_POSITION, POSITION_BLOCKED) or
+                            JOB_DONE_NOT_APPLICABLE.
+                          x-parser-schema-id: <anonymous-schema-244>
+                        blocked_at:
+                          type: string
+                          format: date-time
+                          x-parser-schema-id: <anonymous-schema-245>
+                      x-parser-schema-id: <anonymous-schema-240>
+                  x-parser-schema-id: <anonymous-schema-239>
+              x-parser-schema-id: StoragePositionBlockedEvent
+            examples:
+              - name: positionOccupied
+                summary: The PLC reported POSITION_OCCUPIED for store sj-9c01.
+                payload:
+                  specversion: '1.0'
+                  id: 71111111-2222-4333-8444-555555555555
+                  source: /warehouse/asrs-control
+                  type: >-
+                    com.warehouse.wes.asrs-control.positionblock.StoragePositionBlocked
+                  subject: blk-7f21
+                  time: '2026-11-20T08:08:00Z'
+                  datacontenttype: application/json
+                  dataschema: urn:warehouse:asrs-control:events:StoragePositionBlocked:v1
+                  data:
+                    block_id: blk-7f21
+                    asrs_id: ASRS1
+                    storage_job_id: sj-9c01
+                    reason: POSITION_OCCUPIED
+                    blocked_at: '2026-11-20T08:08:00Z'
+            messageId: asrs-control-StoragePositionBlocked
+          - name: StoragePositionUnblocked
+            title: StoragePositionUnblocked (consumed, asrs-control)
+            summary: An operator released a position block; its case auto-resolves.
+            description: >
+              `type` =
+              `com.warehouse.wes.asrs-control.positionblock.StoragePositionUnblocked`,
+
+              source `/warehouse/asrs-control`, dataschema
+
+              `urn:warehouse:asrs-control:events:StoragePositionUnblocked:v1`.
+              Subject
+
+              and Kafka key = the `block_id`. Auto-resolves the block's case
+              (ADR
+
+              0020); no case = nothing opened, committed past at INFO.
+            contentType: application/cloudevents+json
+            tags:
+              - name: consumed
+            payload:
+              allOf:
+                - type: object
+                  required:
+                    - specversion
+                    - id
+                    - source
+                    - type
+                    - subject
+                    - time
+                    - datacontenttype
+                    - dataschema
+                    - data
+                  properties:
+                    specversion:
+                      type: string
+                      const: '1.0'
+                      x-parser-schema-id: <anonymous-schema-1>
+                    id:
+                      type: string
+                      format: uuid
+                      x-parser-schema-id: <anonymous-schema-2>
+                    source:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-3>
+                    type:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-4>
+                    subject:
+                      type: string
+                      description: >-
+                        The aggregate instance id (the case id for case events;
+                        the source type for the policy event).
+                      x-parser-schema-id: <anonymous-schema-5>
+                    time:
+                      type: string
+                      format: date-time
+                      x-parser-schema-id: <anonymous-schema-6>
+                    datacontenttype:
+                      type: string
+                      const: application/json
+                      x-parser-schema-id: <anonymous-schema-7>
+                    dataschema:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-8>
+                  x-parser-schema-id: CloudEventEnvelope
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      required:
+                        - block_id
+                        - asrs_id
+                        - unblocked_at
+                      properties:
+                        block_id:
+                          type: string
+                          description: The block whose case auto-resolves.
+                          x-parser-schema-id: <anonymous-schema-248>
+                        asrs_id:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-249>
+                        unblocked_at:
+                          type: string
+                          format: date-time
+                          x-parser-schema-id: <anonymous-schema-250>
+                        unblocked_by:
+                          type: string
+                          description: Who released it; absent when the caller did not say.
+                          x-parser-schema-id: <anonymous-schema-251>
+                      x-parser-schema-id: <anonymous-schema-247>
+                  x-parser-schema-id: <anonymous-schema-246>
+              x-parser-schema-id: StoragePositionUnblockedEvent
+            examples:
+              - name: released
+                summary: An operator released blk-7f21.
+                payload:
+                  specversion: '1.0'
+                  id: 81111111-2222-4333-8444-555555555555
+                  source: /warehouse/asrs-control
+                  type: >-
+                    com.warehouse.wes.asrs-control.positionblock.StoragePositionUnblocked
+                  subject: blk-7f21
+                  time: '2026-11-20T09:00:00Z'
+                  datacontenttype: application/json
+                  dataschema: >-
+                    urn:warehouse:asrs-control:events:StoragePositionUnblocked:v1
+                  data:
+                    block_id: blk-7f21
+                    asrs_id: ASRS1
+                    unblocked_at: '2026-11-20T09:00:00Z'
+                    unblocked_by: operator-7
+            messageId: asrs-control-StoragePositionUnblocked
   warehouse.outbound-shipping.events:
     description: |
       This service's integration topic. Written by the outbox relay; key =
@@ -5014,36 +5504,36 @@ channels:
                     package_id:
                       type: string
                       description: The missed package; the dedup subject.
-                      x-parser-schema-id: <anonymous-schema-227>
+                      x-parser-schema-id: <anonymous-schema-254>
                     load_id:
                       type: string
                       description: The load the package missed.
-                      x-parser-schema-id: <anonymous-schema-228>
+                      x-parser-schema-id: <anonymous-schema-255>
                     site_id:
                       type: string
                       description: The site part of the dedup key.
-                      x-parser-schema-id: <anonymous-schema-229>
+                      x-parser-schema-id: <anonymous-schema-256>
                     source_order_id:
                       type: string
                       description: Omitted when the manifest carried none.
-                      x-parser-schema-id: <anonymous-schema-230>
+                      x-parser-schema-id: <anonymous-schema-257>
                     cutoff:
                       type: string
                       format: date-time
-                      x-parser-schema-id: <anonymous-schema-231>
+                      x-parser-schema-id: <anonymous-schema-258>
                     detected_at:
                       type: string
                       format: date-time
-                      x-parser-schema-id: <anonymous-schema-232>
+                      x-parser-schema-id: <anonymous-schema-259>
                     version:
                       type: integer
                       minimum: 1
                       description: >-
                         The aggregate version after the change; not part of the
                         dedup key.
-                      x-parser-schema-id: <anonymous-schema-233>
-                  x-parser-schema-id: <anonymous-schema-226>
-              x-parser-schema-id: <anonymous-schema-225>
+                      x-parser-schema-id: <anonymous-schema-260>
+                  x-parser-schema-id: <anonymous-schema-253>
+              x-parser-schema-id: <anonymous-schema-252>
           x-parser-schema-id: PackageMissedLoadEvent
         examples:
           - name: missed
@@ -5084,9 +5574,14 @@ components:
 
         policy's `sla_minutes` for the source type. `source_payload` is the
 
-        frozen copy of the producer's `data` exactly as consumed: it never
+        frozen copy of the producer's `data` exactly as consumed: the event
 
-        changes after open and is never re-fetched. `site_id` is null when the
+        never changes, and the case's copy never changes after open, except
+
+        StagedHoldShortfall, whose open case records the latest shortfall's
+
+        payload (ADR 0018; no event carries that refresh). `site_id` is null
+        when the
 
         source event carries no site.
       contentType: application/cloudevents+json
@@ -5473,16 +5968,22 @@ components:
         consumer in v1
       name: ExceptionEscalated
       title: Exception escalated
-      summary: The SLA clock breached; the ESCALATED flag was set (work continues).
+      summary: >-
+        The SLA clock breached, or the source reported its anomaly overdue; the
+        ESCALATED flag was set (work continues).
       description: >
         `type` =
         `com.warehouse.wes.exception-management.exceptioncase.ExceptionEscalated`;
 
-        subject and key = the case id. Raised once by the bounded SLA sweeper
+        subject and key = the case id. Raised at most once per case: by the
 
-        when `now` passes `sla_due_at` while the case is not resolved. The
+        bounded SLA sweeper when `now` passes `sla_due_at` while the case is
 
-        flag never blocks a transition and is not a state (ADR 0002).
+        not resolved, or by an `AcknowledgementDeadlineAtRisk` with `phase:
+
+        OVERDUE` (ADR 0019; then `sla_due_at` may still lie in the future).
+
+        The flag never blocks a transition and is not a state (ADR 0002).
       contentType: application/cloudevents+json
       tags:
         - name: exceptioncase
@@ -6448,9 +6949,25 @@ components:
 
         reported fact that re-fires on every sweep pass while the order is
 
-        still NEW past `acknowledgeBy`: repeats touch the open case, never
+        still NEW near or past `acknowledgeBy`: repeats touch the open case,
 
-        open a second one.
+        never open a second one. `phase` (ADR 0019): `APPROACHING`, an absent
+
+        phase and any unknown value only open or touch. `OVERDUE` also sets
+
+        the ESCALATED flag (one `ExceptionEscalated` per case, before the SLA
+
+        breach if need be); the flag is never cleared, so a later
+
+        `APPROACHING` does not de-escalate. An `OVERDUE` fact for a key whose
+
+        latest case was RESOLVED strictly before `acknowledgeBy` opens a new,
+
+        escalated case (a resolved case never reopens); resolved at or after
+
+        `acknowledgeBy`, the case is only touched. An `OVERDUE` fact whose
+
+        `acknowledgeBy` is not an RFC 3339 instant is dead-lettered.
       contentType: application/cloudevents+json
       tags:
         - name: consumed
@@ -6520,10 +7037,17 @@ components:
                     type: string
                     format: date-time
                     x-parser-schema-id: <anonymous-schema-86>
+                  phase:
+                    type: string
+                    description: >-
+                      APPROACHING or OVERDUE (ADR 0019). Absent on events
+                      published before the producer added it; absent or unknown
+                      = touch only.
+                    x-parser-schema-id: <anonymous-schema-87>
                   at:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-87>
+                    x-parser-schema-id: <anonymous-schema-88>
                 x-parser-schema-id: <anonymous-schema-83>
             x-parser-schema-id: <anonymous-schema-82>
         x-parser-schema-id: AcknowledgementDeadlineAtRiskEvent
@@ -6627,29 +7151,29 @@ components:
                 properties:
                   networkRef:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-90>
+                    x-parser-schema-id: <anonymous-schema-91>
                   siteId:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-91>
+                    x-parser-schema-id: <anonymous-schema-92>
                   localOrderId:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-92>
+                    x-parser-schema-id: <anonymous-schema-93>
                   acknowledgeBy:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-93>
+                    x-parser-schema-id: <anonymous-schema-94>
                   answer:
                     type: string
                     enum:
                       - CANCELLED
                       - NOT_FOUND
-                    x-parser-schema-id: <anonymous-schema-94>
+                    x-parser-schema-id: <anonymous-schema-95>
                   at:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-95>
-                x-parser-schema-id: <anonymous-schema-89>
-            x-parser-schema-id: <anonymous-schema-88>
+                    x-parser-schema-id: <anonymous-schema-96>
+                x-parser-schema-id: <anonymous-schema-90>
+            x-parser-schema-id: <anonymous-schema-89>
         x-parser-schema-id: OrphanedHoldCancelledEvent
       examples:
         - name: orphanedHoldCancelled
@@ -6747,18 +7271,18 @@ components:
                 properties:
                   order_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-98>
+                    x-parser-schema-id: <anonymous-schema-99>
                   cpt_id_old:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-99>
+                    x-parser-schema-id: <anonymous-schema-100>
                   cpt_id_new:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-100>
+                    x-parser-schema-id: <anonymous-schema-101>
                   reason:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-101>
-                x-parser-schema-id: <anonymous-schema-97>
-            x-parser-schema-id: <anonymous-schema-96>
+                    x-parser-schema-id: <anonymous-schema-102>
+                x-parser-schema-id: <anonymous-schema-98>
+            x-parser-schema-id: <anonymous-schema-97>
         x-parser-schema-id: OrderRepromisedEvent
       examples:
         - name: orderRepromised
@@ -6861,27 +7385,27 @@ components:
                 properties:
                   receipt_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-104>
+                    x-parser-schema-id: <anonymous-schema-105>
                   line_no:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-105>
+                    x-parser-schema-id: <anonymous-schema-106>
                   sku:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-106>
+                    x-parser-schema-id: <anonymous-schema-107>
                   quantity:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-107>
+                    x-parser-schema-id: <anonymous-schema-108>
                   site_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-108>
+                    x-parser-schema-id: <anonymous-schema-109>
                   received_at:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-109>
-                x-parser-schema-id: <anonymous-schema-103>
-            x-parser-schema-id: <anonymous-schema-102>
+                    x-parser-schema-id: <anonymous-schema-110>
+                x-parser-schema-id: <anonymous-schema-104>
+            x-parser-schema-id: <anonymous-schema-103>
         x-parser-schema-id: UnexpectedReturnReceivedEvent
       examples:
         - name: unexpectedReturn
@@ -6982,29 +7506,29 @@ components:
                 properties:
                   receipt_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-112>
+                    x-parser-schema-id: <anonymous-schema-113>
                   sscc:
                     type: string
                     description: >-
                       The carton's SSCC-18; absent when the discrepancy is not
                       about one carton.
-                    x-parser-schema-id: <anonymous-schema-113>
+                    x-parser-schema-id: <anonymous-schema-114>
                   kind:
                     type: string
                     description: Open string; unknown kinds route to problem-solve.
-                    x-parser-schema-id: <anonymous-schema-114>
+                    x-parser-schema-id: <anonymous-schema-115>
                   expected:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-115>
+                    x-parser-schema-id: <anonymous-schema-116>
                   actual:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-116>
+                    x-parser-schema-id: <anonymous-schema-117>
                   at:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-117>
-                x-parser-schema-id: <anonymous-schema-111>
-            x-parser-schema-id: <anonymous-schema-110>
+                    x-parser-schema-id: <anonymous-schema-118>
+                x-parser-schema-id: <anonymous-schema-112>
+            x-parser-schema-id: <anonymous-schema-111>
         x-parser-schema-id: CartonDiscrepancyRaisedEvent
       examples:
         - name: caseQtyMismatch
@@ -7096,33 +7620,33 @@ components:
                 properties:
                   visit_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-120>
+                    x-parser-schema-id: <anonymous-schema-121>
                   site_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-121>
+                    x-parser-schema-id: <anonymous-schema-122>
                   carrier_scac:
                     type:
                       - string
                       - 'null'
-                    x-parser-schema-id: <anonymous-schema-122>
+                    x-parser-schema-id: <anonymous-schema-123>
                   appointment_id:
                     type:
                       - string
                       - 'null'
-                    x-parser-schema-id: <anonymous-schema-123>
+                    x-parser-schema-id: <anonymous-schema-124>
                   reason:
                     type: string
                     description: >-
                       APPOINTMENT_REQUIRED, UNKNOWN_APPOINTMENT, SEAL_MISMATCH,
                       TRAILER_ALREADY_ON_SITE or SITE_REQUEST; kept in the
                       frozen payload, not routed on.
-                    x-parser-schema-id: <anonymous-schema-124>
+                    x-parser-schema-id: <anonymous-schema-125>
                   rejected_at:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-125>
-                x-parser-schema-id: <anonymous-schema-119>
-            x-parser-schema-id: <anonymous-schema-118>
+                    x-parser-schema-id: <anonymous-schema-126>
+                x-parser-schema-id: <anonymous-schema-120>
+            x-parser-schema-id: <anonymous-schema-119>
         x-parser-schema-id: VisitRejectedEvent
       examples:
         - name: sealMismatch
@@ -7219,31 +7743,31 @@ components:
                 properties:
                   trailer_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-128>
+                    x-parser-schema-id: <anonymous-schema-129>
                   site_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-129>
+                    x-parser-schema-id: <anonymous-schema-130>
                   appointment_id:
                     type:
                       - string
                       - 'null'
-                    x-parser-schema-id: <anonymous-schema-130>
+                    x-parser-schema-id: <anonymous-schema-131>
                   expected_seal_number:
                     type:
                       - string
                       - 'null'
-                    x-parser-schema-id: <anonymous-schema-131>
+                    x-parser-schema-id: <anonymous-schema-132>
                   found_seal_number:
                     type:
                       - string
                       - 'null'
-                    x-parser-schema-id: <anonymous-schema-132>
+                    x-parser-schema-id: <anonymous-schema-133>
                   raised_at:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-133>
-                x-parser-schema-id: <anonymous-schema-127>
-            x-parser-schema-id: <anonymous-schema-126>
+                    x-parser-schema-id: <anonymous-schema-134>
+                x-parser-schema-id: <anonymous-schema-128>
+            x-parser-schema-id: <anonymous-schema-127>
         x-parser-schema-id: SealExceptionRaisedEvent
       examples:
         - name: sealMismatch
@@ -7341,31 +7865,31 @@ components:
                 properties:
                   trailer_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-136>
+                    x-parser-schema-id: <anonymous-schema-137>
                   site_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-137>
+                    x-parser-schema-id: <anonymous-schema-138>
                   kind:
                     type: string
                     description: >-
                       The trailer kind whose threshold was crossed (DRY_VAN,
                       REEFER, FLATBED, CONTAINER).
-                    x-parser-schema-id: <anonymous-schema-138>
+                    x-parser-schema-id: <anonymous-schema-139>
                   dwell_minutes:
                     type: integer
                     minimum: 0
-                    x-parser-schema-id: <anonymous-schema-139>
+                    x-parser-schema-id: <anonymous-schema-140>
                   threshold_minutes:
                     type: integer
                     minimum: 0
-                    x-parser-schema-id: <anonymous-schema-140>
+                    x-parser-schema-id: <anonymous-schema-141>
                   location_code:
                     type:
                       - string
                       - 'null'
-                    x-parser-schema-id: <anonymous-schema-141>
-                x-parser-schema-id: <anonymous-schema-135>
-            x-parser-schema-id: <anonymous-schema-134>
+                    x-parser-schema-id: <anonymous-schema-142>
+                x-parser-schema-id: <anonymous-schema-136>
+            x-parser-schema-id: <anonymous-schema-135>
         x-parser-schema-id: TrailerDwellExceededEvent
       examples:
         - name: dryVan
@@ -7465,14 +7989,14 @@ components:
                 properties:
                   yard_check_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-144>
+                    x-parser-schema-id: <anonymous-schema-145>
                   site_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-145>
+                    x-parser-schema-id: <anonymous-schema-146>
                   closed_at:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-146>
+                    x-parser-schema-id: <anonymous-schema-147>
                   discrepancies:
                     type: array
                     description: One case per entry. May be empty (a clean check).
@@ -7487,24 +8011,24 @@ components:
                           description: >-
                             MISSING, UNEXPECTED or WRONG_LOCATION today; any
                             non-blank string is accepted.
-                          x-parser-schema-id: <anonymous-schema-149>
+                          x-parser-schema-id: <anonymous-schema-150>
                         location_code:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-150>
+                          x-parser-schema-id: <anonymous-schema-151>
                         trailer_id:
                           type:
                             - string
                             - 'null'
-                          x-parser-schema-id: <anonymous-schema-151>
+                          x-parser-schema-id: <anonymous-schema-152>
                         unit_number:
                           type:
                             - string
                             - 'null'
-                          x-parser-schema-id: <anonymous-schema-152>
-                      x-parser-schema-id: <anonymous-schema-148>
-                    x-parser-schema-id: <anonymous-schema-147>
-                x-parser-schema-id: <anonymous-schema-143>
-            x-parser-schema-id: <anonymous-schema-142>
+                          x-parser-schema-id: <anonymous-schema-153>
+                      x-parser-schema-id: <anonymous-schema-149>
+                    x-parser-schema-id: <anonymous-schema-148>
+                x-parser-schema-id: <anonymous-schema-144>
+            x-parser-schema-id: <anonymous-schema-143>
         x-parser-schema-id: YardCheckClosedEvent
       examples:
         - name: twoFindings
@@ -7605,34 +8129,34 @@ components:
                 properties:
                   appointment_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-155>
+                    x-parser-schema-id: <anonymous-schema-156>
                   site_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-156>
+                    x-parser-schema-id: <anonymous-schema-157>
                   door_code:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-157>
+                    x-parser-schema-id: <anonymous-schema-158>
                   direction:
                     type: string
                     enum:
                       - INBOUND
                       - OUTBOUND
-                    x-parser-schema-id: <anonymous-schema-158>
+                    x-parser-schema-id: <anonymous-schema-159>
                   carrier_scac:
                     type:
                       - string
                       - 'null'
-                    x-parser-schema-id: <anonymous-schema-159>
+                    x-parser-schema-id: <anonymous-schema-160>
                   window_end:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-160>
+                    x-parser-schema-id: <anonymous-schema-161>
                   version:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-161>
-                x-parser-schema-id: <anonymous-schema-154>
-            x-parser-schema-id: <anonymous-schema-153>
+                    x-parser-schema-id: <anonymous-schema-162>
+                x-parser-schema-id: <anonymous-schema-155>
+            x-parser-schema-id: <anonymous-schema-154>
         x-parser-schema-id: DockAppointmentNoShowEvent
       examples:
         - name: inbound
@@ -7736,17 +8260,17 @@ components:
                   container_id:
                     type: string
                     description: The held container; the dedup subject.
-                    x-parser-schema-id: <anonymous-schema-164>
+                    x-parser-schema-id: <anonymous-schema-165>
                   transport_order_id:
                     type: string
                     description: >-
                       The transport whose leg found the problem; may name an
                       internal clarification move.
-                    x-parser-schema-id: <anonymous-schema-165>
+                    x-parser-schema-id: <anonymous-schema-166>
                   transport_request_id:
                     type: string
                     description: Absent for an internal clarification move.
-                    x-parser-schema-id: <anonymous-schema-166>
+                    x-parser-schema-id: <anonymous-schema-167>
                   reason:
                     type: string
                     enum:
@@ -7756,22 +8280,22 @@ components:
                       - CONTAINER_NOT_AT_PORT
                       - STORAGE_MAP_MISMATCH
                       - CONTAINER_ON_FAILED_ROBOT
-                    x-parser-schema-id: <anonymous-schema-167>
+                    x-parser-schema-id: <anonymous-schema-168>
                   scanned_container_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-168>
+                    x-parser-schema-id: <anonymous-schema-169>
                   detected_at_location:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-169>
+                    x-parser-schema-id: <anonymous-schema-170>
                   clarification_point:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-170>
+                    x-parser-schema-id: <anonymous-schema-171>
                   sent_at:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-171>
-                x-parser-schema-id: <anonymous-schema-163>
-            x-parser-schema-id: <anonymous-schema-162>
+                    x-parser-schema-id: <anonymous-schema-172>
+                x-parser-schema-id: <anonymous-schema-164>
+            x-parser-schema-id: <anonymous-schema-163>
         x-parser-schema-id: ContainerSentToClarificationEvent
       examples:
         - name: mismatch
@@ -7878,13 +8402,13 @@ components:
                   transport_order_id:
                     type: string
                     description: The failed order; the dedup subject.
-                    x-parser-schema-id: <anonymous-schema-174>
+                    x-parser-schema-id: <anonymous-schema-175>
                   transport_request_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-175>
+                    x-parser-schema-id: <anonymous-schema-176>
                   container_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-176>
+                    x-parser-schema-id: <anonymous-schema-177>
                   purpose:
                     type: string
                     enum:
@@ -7893,7 +8417,7 @@ components:
                       - REPLENISH
                       - OUTBOUND
                       - RETURN
-                    x-parser-schema-id: <anonymous-schema-177>
+                    x-parser-schema-id: <anonymous-schema-178>
                   reason:
                     type: string
                     enum:
@@ -7901,19 +8425,19 @@ components:
                       - SUBSYSTEM_FAULT
                       - CANCELLED
                       - TIMEOUT
-                    x-parser-schema-id: <anonymous-schema-178>
+                    x-parser-schema-id: <anonymous-schema-179>
                   subsystem_reason:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-179>
+                    x-parser-schema-id: <anonymous-schema-180>
                   container_location:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-180>
+                    x-parser-schema-id: <anonymous-schema-181>
                   failed_at:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-181>
-                x-parser-schema-id: <anonymous-schema-173>
-            x-parser-schema-id: <anonymous-schema-172>
+                    x-parser-schema-id: <anonymous-schema-182>
+                x-parser-schema-id: <anonymous-schema-174>
+            x-parser-schema-id: <anonymous-schema-173>
         x-parser-schema-id: TransportFailedEvent
       examples:
         - name: subsystem-fault
@@ -8015,36 +8539,36 @@ components:
                   package_id:
                     type: string
                     description: The missed package; the dedup subject.
-                    x-parser-schema-id: <anonymous-schema-227>
+                    x-parser-schema-id: <anonymous-schema-254>
                   load_id:
                     type: string
                     description: The load the package missed.
-                    x-parser-schema-id: <anonymous-schema-228>
+                    x-parser-schema-id: <anonymous-schema-255>
                   site_id:
                     type: string
                     description: The site part of the dedup key.
-                    x-parser-schema-id: <anonymous-schema-229>
+                    x-parser-schema-id: <anonymous-schema-256>
                   source_order_id:
                     type: string
                     description: Omitted when the manifest carried none.
-                    x-parser-schema-id: <anonymous-schema-230>
+                    x-parser-schema-id: <anonymous-schema-257>
                   cutoff:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-231>
+                    x-parser-schema-id: <anonymous-schema-258>
                   detected_at:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-232>
+                    x-parser-schema-id: <anonymous-schema-259>
                   version:
                     type: integer
                     minimum: 1
                     description: >-
                       The aggregate version after the change; not part of the
                       dedup key.
-                    x-parser-schema-id: <anonymous-schema-233>
-                x-parser-schema-id: <anonymous-schema-226>
-            x-parser-schema-id: <anonymous-schema-225>
+                    x-parser-schema-id: <anonymous-schema-260>
+                x-parser-schema-id: <anonymous-schema-253>
+            x-parser-schema-id: <anonymous-schema-252>
         x-parser-schema-id: PackageMissedLoadEvent
       examples:
         - name: missed
@@ -8140,19 +8664,19 @@ components:
                   bin_id:
                     type: string
                     description: The bin whose count did not match system records.
-                    x-parser-schema-id: <anonymous-schema-184>
+                    x-parser-schema-id: <anonymous-schema-185>
                   counted:
                     type: integer
                     minimum: 0
                     description: Quantity physically counted in the bin.
-                    x-parser-schema-id: <anonymous-schema-185>
+                    x-parser-schema-id: <anonymous-schema-186>
                   system:
                     type: integer
                     minimum: 0
                     description: Quantity the system believed was in the bin.
-                    x-parser-schema-id: <anonymous-schema-186>
-                x-parser-schema-id: <anonymous-schema-183>
-            x-parser-schema-id: <anonymous-schema-182>
+                    x-parser-schema-id: <anonymous-schema-187>
+                x-parser-schema-id: <anonymous-schema-184>
+            x-parser-schema-id: <anonymous-schema-183>
         x-parser-schema-id: DiscrepancyDetectedEvent
       examples:
         - name: binCountShort
@@ -8171,6 +8695,412 @@ components:
               counted: 47
               system: 50
       messageId: inventory-storage-DiscrepancyDetected
+    StagedHoldShortfall:
+      name: StagedHoldShortfall
+      title: StagedHoldShortfall (consumed, inventory-storage)
+      summary: >-
+        A receiving hold asked for more units than were still staged; a person
+        decides about the rest.
+      description: >
+        `type` =
+        `com.warehouse.wms.inventory-storage.stock.StagedHoldShortfall`,
+
+        source `/warehouse/inventory-storage`, dataschema
+
+        `urn:warehouse:inventory-storage:events:StagedHoldShortfall:v1`.
+
+        Subject and Kafka key = the SKU. The case is keyed on the held receipt
+
+        line, `<receipt_id>/<line_no>`, with an empty site (ADR 0018). The
+
+        producer raises one shortfall per hold, so each is its own decision:
+
+        a shortfall for an OPEN case touches it and the case records this
+
+        payload (the latest quantities); a shortfall for a line whose latest
+
+        case is RESOLVED opens a new case. Unknown fields are ignored.
+      contentType: application/cloudevents+json
+      tags:
+        - name: consumed
+      payload:
+        allOf:
+          - type: object
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                format: uuid
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                description: >-
+                  The aggregate instance id (the case id for case events; the
+                  source type for the policy event).
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                x-parser-schema-id: <anonymous-schema-8>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            properties:
+              data:
+                type: object
+                required:
+                  - sku
+                  - reason
+                  - receipt_id
+                  - asn_number
+                  - line_no
+                  - requested_quantity
+                  - moved_quantity
+                  - shortfall_quantity
+                  - at
+                properties:
+                  sku:
+                    type: string
+                    description: The SKU of the held line (the subject).
+                    x-parser-schema-id: <anonymous-schema-196>
+                  owner_ref:
+                    type: string
+                    description: Owner of the stock; absent for fleet-owned stock.
+                    x-parser-schema-id: <anonymous-schema-197>
+                  reason:
+                    type: string
+                    enum:
+                      - QC_PENDING
+                      - SUSPECT
+                    description: The receiving hold reason.
+                    x-parser-schema-id: <anonymous-schema-198>
+                  receipt_id:
+                    type: string
+                    description: >-
+                      The inbound receipt of the held line (first part of the
+                      case subject).
+                    x-parser-schema-id: <anonymous-schema-199>
+                  asn_number:
+                    type: string
+                    description: The ASN of the receipt.
+                    x-parser-schema-id: <anonymous-schema-200>
+                  line_no:
+                    type: integer
+                    minimum: 1
+                    description: The receipt line (second part of the case subject).
+                    x-parser-schema-id: <anonymous-schema-201>
+                  requested_quantity:
+                    type: integer
+                    minimum: 1
+                    description: Good units the hold named.
+                    x-parser-schema-id: <anonymous-schema-202>
+                  moved_quantity:
+                    type: integer
+                    minimum: 0
+                    description: Units that were still staged and moved into held stock.
+                    x-parser-schema-id: <anonymous-schema-203>
+                  shortfall_quantity:
+                    type: integer
+                    minimum: 1
+                    description: Units not held (already stowed or never staged).
+                    x-parser-schema-id: <anonymous-schema-204>
+                  held_unit_id:
+                    type: string
+                    description: >-
+                      The held unit the moved units went to; absent when nothing
+                      moved.
+                    x-parser-schema-id: <anonymous-schema-205>
+                  at:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-206>
+                x-parser-schema-id: <anonymous-schema-195>
+            x-parser-schema-id: <anonymous-schema-194>
+        x-parser-schema-id: StagedHoldShortfallEvent
+      examples:
+        - name: partlyStowed
+          summary: Two of five held units were still staged; three were already stowed.
+          payload:
+            specversion: '1.0'
+            id: 0b7c4a1e-2f3d-4e5a-8b6c-7d8e9f0a1b2c
+            source: /warehouse/inventory-storage
+            type: com.warehouse.wms.inventory-storage.stock.StagedHoldShortfall
+            subject: SKU-1
+            time: '2026-08-21T22:00:00Z'
+            datacontenttype: application/json
+            dataschema: urn:warehouse:inventory-storage:events:StagedHoldShortfall:v1
+            data:
+              sku: SKU-1
+              owner_ref: seller-a
+              reason: SUSPECT
+              receipt_id: R-1
+              asn_number: ASN-1
+              line_no: 2
+              requested_quantity: 5
+              moved_quantity: 2
+              shortfall_quantity: 3
+              held_unit_id: hu-1
+              at: '2026-08-21T22:00:00Z'
+      messageId: inventory-storage-StagedHoldShortfall
+    StoragePositionBlocked:
+      name: StoragePositionBlocked
+      title: StoragePositionBlocked (consumed, asrs-control)
+      summary: >-
+        A storage map mismatch took a rack position out of use until an operator
+        releases it.
+      description: >
+        `type` =
+        `com.warehouse.wes.asrs-control.positionblock.StoragePositionBlocked`,
+
+        source `/warehouse/asrs-control`, dataschema
+
+        `urn:warehouse:asrs-control:events:StoragePositionBlocked:v1`. Subject
+
+        and Kafka key = the opaque `block_id`, which keys the case (empty site,
+
+        ADR 0020). Unknown fields are ignored.
+      contentType: application/cloudevents+json
+      tags:
+        - name: consumed
+      payload:
+        allOf:
+          - type: object
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                format: uuid
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                description: >-
+                  The aggregate instance id (the case id for case events; the
+                  source type for the policy event).
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                x-parser-schema-id: <anonymous-schema-8>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            properties:
+              data:
+                type: object
+                required:
+                  - block_id
+                  - asrs_id
+                  - storage_job_id
+                  - reason
+                  - blocked_at
+                properties:
+                  block_id:
+                    type: string
+                    description: >-
+                      Opaque id of the position block (the case subject). Not a
+                      rack position.
+                    x-parser-schema-id: <anonymous-schema-241>
+                  asrs_id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-242>
+                  storage_job_id:
+                    type: string
+                    description: The storage job whose PLC report found the mismatch.
+                    x-parser-schema-id: <anonymous-schema-243>
+                  reason:
+                    type: string
+                    description: >-
+                      The PLC reason (POSITION_OCCUPIED,
+                      CONTAINER_NOT_AT_POSITION, POSITION_BLOCKED) or
+                      JOB_DONE_NOT_APPLICABLE.
+                    x-parser-schema-id: <anonymous-schema-244>
+                  blocked_at:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-245>
+                x-parser-schema-id: <anonymous-schema-240>
+            x-parser-schema-id: <anonymous-schema-239>
+        x-parser-schema-id: StoragePositionBlockedEvent
+      examples:
+        - name: positionOccupied
+          summary: The PLC reported POSITION_OCCUPIED for store sj-9c01.
+          payload:
+            specversion: '1.0'
+            id: 71111111-2222-4333-8444-555555555555
+            source: /warehouse/asrs-control
+            type: >-
+              com.warehouse.wes.asrs-control.positionblock.StoragePositionBlocked
+            subject: blk-7f21
+            time: '2026-11-20T08:08:00Z'
+            datacontenttype: application/json
+            dataschema: urn:warehouse:asrs-control:events:StoragePositionBlocked:v1
+            data:
+              block_id: blk-7f21
+              asrs_id: ASRS1
+              storage_job_id: sj-9c01
+              reason: POSITION_OCCUPIED
+              blocked_at: '2026-11-20T08:08:00Z'
+      messageId: asrs-control-StoragePositionBlocked
+    StoragePositionUnblocked:
+      name: StoragePositionUnblocked
+      title: StoragePositionUnblocked (consumed, asrs-control)
+      summary: An operator released a position block; its case auto-resolves.
+      description: >
+        `type` =
+        `com.warehouse.wes.asrs-control.positionblock.StoragePositionUnblocked`,
+
+        source `/warehouse/asrs-control`, dataschema
+
+        `urn:warehouse:asrs-control:events:StoragePositionUnblocked:v1`. Subject
+
+        and Kafka key = the `block_id`. Auto-resolves the block's case (ADR
+
+        0020); no case = nothing opened, committed past at INFO.
+      contentType: application/cloudevents+json
+      tags:
+        - name: consumed
+      payload:
+        allOf:
+          - type: object
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                format: uuid
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                description: >-
+                  The aggregate instance id (the case id for case events; the
+                  source type for the policy event).
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                x-parser-schema-id: <anonymous-schema-8>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            properties:
+              data:
+                type: object
+                required:
+                  - block_id
+                  - asrs_id
+                  - unblocked_at
+                properties:
+                  block_id:
+                    type: string
+                    description: The block whose case auto-resolves.
+                    x-parser-schema-id: <anonymous-schema-248>
+                  asrs_id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-249>
+                  unblocked_at:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-250>
+                  unblocked_by:
+                    type: string
+                    description: Who released it; absent when the caller did not say.
+                    x-parser-schema-id: <anonymous-schema-251>
+                x-parser-schema-id: <anonymous-schema-247>
+            x-parser-schema-id: <anonymous-schema-246>
+        x-parser-schema-id: StoragePositionUnblockedEvent
+      examples:
+        - name: released
+          summary: An operator released blk-7f21.
+          payload:
+            specversion: '1.0'
+            id: 81111111-2222-4333-8444-555555555555
+            source: /warehouse/asrs-control
+            type: >-
+              com.warehouse.wes.asrs-control.positionblock.StoragePositionUnblocked
+            subject: blk-7f21
+            time: '2026-11-20T09:00:00Z'
+            datacontenttype: application/json
+            dataschema: urn:warehouse:asrs-control:events:StoragePositionUnblocked:v1
+            data:
+              block_id: blk-7f21
+              asrs_id: ASRS1
+              unblocked_at: '2026-11-20T09:00:00Z'
+              unblocked_by: operator-7
+      messageId: asrs-control-StoragePositionUnblocked
     ItemUnlocated:
       name: ItemUnlocated
       title: ItemUnlocated (consumed, inventory-storage)
@@ -8245,21 +9175,21 @@ components:
                   stock_unit_id:
                     type: string
                     description: The StockUnit flagged Unlocated.
-                    x-parser-schema-id: <anonymous-schema-189>
+                    x-parser-schema-id: <anonymous-schema-190>
                   sku:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-190>
+                    x-parser-schema-id: <anonymous-schema-191>
                   bin_id:
                     type: string
                     description: The bin the stock was believed to be in.
-                    x-parser-schema-id: <anonymous-schema-191>
+                    x-parser-schema-id: <anonymous-schema-192>
                   quantity:
                     type: integer
                     minimum: 1
                     description: Quantity that could not be accounted for.
-                    x-parser-schema-id: <anonymous-schema-192>
-                x-parser-schema-id: <anonymous-schema-188>
-            x-parser-schema-id: <anonymous-schema-187>
+                    x-parser-schema-id: <anonymous-schema-193>
+                x-parser-schema-id: <anonymous-schema-189>
+            x-parser-schema-id: <anonymous-schema-188>
         x-parser-schema-id: ItemUnlocatedEvent
       examples:
         - name: shortCountUnlocatedStock
@@ -8358,16 +9288,16 @@ components:
                   held_unit_id:
                     type: string
                     description: The held unit id (the subject).
-                    x-parser-schema-id: <anonymous-schema-195>
+                    x-parser-schema-id: <anonymous-schema-209>
                   sku:
                     type: string
                     description: The SKU held.
-                    x-parser-schema-id: <anonymous-schema-196>
+                    x-parser-schema-id: <anonymous-schema-210>
                   quantity:
                     type: integer
                     minimum: 1
                     description: Eaches held.
-                    x-parser-schema-id: <anonymous-schema-197>
+                    x-parser-schema-id: <anonymous-schema-211>
                   reason:
                     type: string
                     enum:
@@ -8376,35 +9306,35 @@ components:
                       - SUSPECT
                       - OTHER
                     description: Why it is held.
-                    x-parser-schema-id: <anonymous-schema-198>
+                    x-parser-schema-id: <anonymous-schema-212>
                   receipt_id:
                     type: string
                     description: The inbound receipt the quantity came from.
-                    x-parser-schema-id: <anonymous-schema-199>
+                    x-parser-schema-id: <anonymous-schema-213>
                   asn_number:
                     type: string
                     description: The ASN of the receipt.
-                    x-parser-schema-id: <anonymous-schema-200>
+                    x-parser-schema-id: <anonymous-schema-214>
                   line_no:
                     type: integer
                     minimum: 1
                     description: The receipt line.
-                    x-parser-schema-id: <anonymous-schema-201>
+                    x-parser-schema-id: <anonymous-schema-215>
                   owner_ref:
                     type: string
                     description: Owner of the stock. Omitted for fleet-owned stock.
-                    x-parser-schema-id: <anonymous-schema-202>
+                    x-parser-schema-id: <anonymous-schema-216>
                   sscc:
                     type: string
                     description: The carton SSCC of the line. Omitted when it had none.
-                    x-parser-schema-id: <anonymous-schema-203>
+                    x-parser-schema-id: <anonymous-schema-217>
                   held_at:
                     type: string
                     format: date-time
                     description: When the unit was held.
-                    x-parser-schema-id: <anonymous-schema-204>
-                x-parser-schema-id: <anonymous-schema-194>
-            x-parser-schema-id: <anonymous-schema-193>
+                    x-parser-schema-id: <anonymous-schema-218>
+                x-parser-schema-id: <anonymous-schema-208>
+            x-parser-schema-id: <anonymous-schema-207>
         x-parser-schema-id: StockHeldEvent
       examples:
         - name: damagedLineHeld
@@ -8511,36 +9441,36 @@ components:
                   held_unit_id:
                     type: string
                     description: The held unit id (the subject).
-                    x-parser-schema-id: <anonymous-schema-207>
+                    x-parser-schema-id: <anonymous-schema-221>
                   sku:
                     type: string
                     description: The SKU held.
-                    x-parser-schema-id: <anonymous-schema-208>
+                    x-parser-schema-id: <anonymous-schema-222>
                   quantity:
                     type: integer
                     minimum: 1
                     description: Eaches released.
-                    x-parser-schema-id: <anonymous-schema-209>
+                    x-parser-schema-id: <anonymous-schema-223>
                   receipt_id:
                     type: string
                     description: The inbound receipt the quantity came from.
-                    x-parser-schema-id: <anonymous-schema-210>
+                    x-parser-schema-id: <anonymous-schema-224>
                   asn_number:
                     type: string
                     description: The ASN of the receipt.
-                    x-parser-schema-id: <anonymous-schema-211>
+                    x-parser-schema-id: <anonymous-schema-225>
                   line_no:
                     type: integer
                     minimum: 1
                     description: The receipt line.
-                    x-parser-schema-id: <anonymous-schema-212>
+                    x-parser-schema-id: <anonymous-schema-226>
                   released_at:
                     type: string
                     format: date-time
                     description: When the unit was released.
-                    x-parser-schema-id: <anonymous-schema-213>
-                x-parser-schema-id: <anonymous-schema-206>
-            x-parser-schema-id: <anonymous-schema-205>
+                    x-parser-schema-id: <anonymous-schema-227>
+                x-parser-schema-id: <anonymous-schema-220>
+            x-parser-schema-id: <anonymous-schema-219>
         x-parser-schema-id: StockReleasedEvent
       examples:
         - name: releasedBackToStock
@@ -8643,16 +9573,16 @@ components:
                   held_unit_id:
                     type: string
                     description: The held unit id (the subject).
-                    x-parser-schema-id: <anonymous-schema-216>
+                    x-parser-schema-id: <anonymous-schema-230>
                   sku:
                     type: string
                     description: The SKU held.
-                    x-parser-schema-id: <anonymous-schema-217>
+                    x-parser-schema-id: <anonymous-schema-231>
                   quantity:
                     type: integer
                     minimum: 1
                     description: Eaches dispositioned.
-                    x-parser-schema-id: <anonymous-schema-218>
+                    x-parser-schema-id: <anonymous-schema-232>
                   disposition:
                     type: string
                     enum:
@@ -8661,7 +9591,7 @@ components:
                       - SCRAP
                       - REWORK
                     description: The decision.
-                    x-parser-schema-id: <anonymous-schema-219>
+                    x-parser-schema-id: <anonymous-schema-233>
                   reason:
                     type: string
                     enum:
@@ -8670,27 +9600,27 @@ components:
                       - SUSPECT
                       - OTHER
                     description: The hold reason after the decision.
-                    x-parser-schema-id: <anonymous-schema-220>
+                    x-parser-schema-id: <anonymous-schema-234>
                   receipt_id:
                     type: string
                     description: The inbound receipt the quantity came from.
-                    x-parser-schema-id: <anonymous-schema-221>
+                    x-parser-schema-id: <anonymous-schema-235>
                   asn_number:
                     type: string
                     description: The ASN of the receipt.
-                    x-parser-schema-id: <anonymous-schema-222>
+                    x-parser-schema-id: <anonymous-schema-236>
                   line_no:
                     type: integer
                     minimum: 1
                     description: The receipt line.
-                    x-parser-schema-id: <anonymous-schema-223>
+                    x-parser-schema-id: <anonymous-schema-237>
                   decided_at:
                     type: string
                     format: date-time
                     description: When it was decided.
-                    x-parser-schema-id: <anonymous-schema-224>
-                x-parser-schema-id: <anonymous-schema-215>
-            x-parser-schema-id: <anonymous-schema-214>
+                    x-parser-schema-id: <anonymous-schema-238>
+                x-parser-schema-id: <anonymous-schema-229>
+            x-parser-schema-id: <anonymous-schema-228>
         x-parser-schema-id: StockDispositionedEvent
       examples:
         - name: returnedToVendor
@@ -10608,10 +11538,17 @@ components:
                   type: string
                   format: date-time
                   x-parser-schema-id: <anonymous-schema-86>
+                phase:
+                  type: string
+                  description: >-
+                    APPROACHING or OVERDUE (ADR 0019). Absent on events
+                    published before the producer added it; absent or unknown =
+                    touch only.
+                  x-parser-schema-id: <anonymous-schema-87>
                 at:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-87>
+                  x-parser-schema-id: <anonymous-schema-88>
               x-parser-schema-id: <anonymous-schema-83>
           x-parser-schema-id: <anonymous-schema-82>
       x-parser-schema-id: AcknowledgementDeadlineAtRiskEvent
@@ -10675,29 +11612,29 @@ components:
               properties:
                 networkRef:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-90>
+                  x-parser-schema-id: <anonymous-schema-91>
                 siteId:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-91>
+                  x-parser-schema-id: <anonymous-schema-92>
                 localOrderId:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-92>
+                  x-parser-schema-id: <anonymous-schema-93>
                 acknowledgeBy:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-93>
+                  x-parser-schema-id: <anonymous-schema-94>
                 answer:
                   type: string
                   enum:
                     - CANCELLED
                     - NOT_FOUND
-                  x-parser-schema-id: <anonymous-schema-94>
+                  x-parser-schema-id: <anonymous-schema-95>
                 at:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-95>
-              x-parser-schema-id: <anonymous-schema-89>
-          x-parser-schema-id: <anonymous-schema-88>
+                  x-parser-schema-id: <anonymous-schema-96>
+              x-parser-schema-id: <anonymous-schema-90>
+          x-parser-schema-id: <anonymous-schema-89>
       x-parser-schema-id: OrphanedHoldCancelledEvent
     OrderRepromisedEvent:
       allOf:
@@ -10757,18 +11694,18 @@ components:
               properties:
                 order_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-98>
+                  x-parser-schema-id: <anonymous-schema-99>
                 cpt_id_old:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-99>
+                  x-parser-schema-id: <anonymous-schema-100>
                 cpt_id_new:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-100>
+                  x-parser-schema-id: <anonymous-schema-101>
                 reason:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-101>
-              x-parser-schema-id: <anonymous-schema-97>
-          x-parser-schema-id: <anonymous-schema-96>
+                  x-parser-schema-id: <anonymous-schema-102>
+              x-parser-schema-id: <anonymous-schema-98>
+          x-parser-schema-id: <anonymous-schema-97>
       x-parser-schema-id: OrderRepromisedEvent
     UnexpectedReturnReceivedEvent:
       allOf:
@@ -10830,27 +11767,27 @@ components:
               properties:
                 receipt_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-104>
+                  x-parser-schema-id: <anonymous-schema-105>
                 line_no:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-105>
+                  x-parser-schema-id: <anonymous-schema-106>
                 sku:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-106>
+                  x-parser-schema-id: <anonymous-schema-107>
                 quantity:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-107>
+                  x-parser-schema-id: <anonymous-schema-108>
                 site_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-108>
+                  x-parser-schema-id: <anonymous-schema-109>
                 received_at:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-109>
-              x-parser-schema-id: <anonymous-schema-103>
-          x-parser-schema-id: <anonymous-schema-102>
+                  x-parser-schema-id: <anonymous-schema-110>
+              x-parser-schema-id: <anonymous-schema-104>
+          x-parser-schema-id: <anonymous-schema-103>
       x-parser-schema-id: UnexpectedReturnReceivedEvent
     CartonDiscrepancyRaisedEvent:
       allOf:
@@ -10909,29 +11846,29 @@ components:
               properties:
                 receipt_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-112>
+                  x-parser-schema-id: <anonymous-schema-113>
                 sscc:
                   type: string
                   description: >-
                     The carton's SSCC-18; absent when the discrepancy is not
                     about one carton.
-                  x-parser-schema-id: <anonymous-schema-113>
+                  x-parser-schema-id: <anonymous-schema-114>
                 kind:
                   type: string
                   description: Open string; unknown kinds route to problem-solve.
-                  x-parser-schema-id: <anonymous-schema-114>
+                  x-parser-schema-id: <anonymous-schema-115>
                 expected:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-115>
+                  x-parser-schema-id: <anonymous-schema-116>
                 actual:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-116>
+                  x-parser-schema-id: <anonymous-schema-117>
                 at:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-117>
-              x-parser-schema-id: <anonymous-schema-111>
-          x-parser-schema-id: <anonymous-schema-110>
+                  x-parser-schema-id: <anonymous-schema-118>
+              x-parser-schema-id: <anonymous-schema-112>
+          x-parser-schema-id: <anonymous-schema-111>
       x-parser-schema-id: CartonDiscrepancyRaisedEvent
     VisitRejectedEvent:
       allOf:
@@ -10991,33 +11928,33 @@ components:
               properties:
                 visit_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-120>
+                  x-parser-schema-id: <anonymous-schema-121>
                 site_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-121>
+                  x-parser-schema-id: <anonymous-schema-122>
                 carrier_scac:
                   type:
                     - string
                     - 'null'
-                  x-parser-schema-id: <anonymous-schema-122>
+                  x-parser-schema-id: <anonymous-schema-123>
                 appointment_id:
                   type:
                     - string
                     - 'null'
-                  x-parser-schema-id: <anonymous-schema-123>
+                  x-parser-schema-id: <anonymous-schema-124>
                 reason:
                   type: string
                   description: >-
                     APPOINTMENT_REQUIRED, UNKNOWN_APPOINTMENT, SEAL_MISMATCH,
                     TRAILER_ALREADY_ON_SITE or SITE_REQUEST; kept in the frozen
                     payload, not routed on.
-                  x-parser-schema-id: <anonymous-schema-124>
+                  x-parser-schema-id: <anonymous-schema-125>
                 rejected_at:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-125>
-              x-parser-schema-id: <anonymous-schema-119>
-          x-parser-schema-id: <anonymous-schema-118>
+                  x-parser-schema-id: <anonymous-schema-126>
+              x-parser-schema-id: <anonymous-schema-120>
+          x-parser-schema-id: <anonymous-schema-119>
       x-parser-schema-id: VisitRejectedEvent
     SealExceptionRaisedEvent:
       allOf:
@@ -11076,31 +12013,31 @@ components:
               properties:
                 trailer_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-128>
+                  x-parser-schema-id: <anonymous-schema-129>
                 site_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-129>
+                  x-parser-schema-id: <anonymous-schema-130>
                 appointment_id:
                   type:
                     - string
                     - 'null'
-                  x-parser-schema-id: <anonymous-schema-130>
+                  x-parser-schema-id: <anonymous-schema-131>
                 expected_seal_number:
                   type:
                     - string
                     - 'null'
-                  x-parser-schema-id: <anonymous-schema-131>
+                  x-parser-schema-id: <anonymous-schema-132>
                 found_seal_number:
                   type:
                     - string
                     - 'null'
-                  x-parser-schema-id: <anonymous-schema-132>
+                  x-parser-schema-id: <anonymous-schema-133>
                 raised_at:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-133>
-              x-parser-schema-id: <anonymous-schema-127>
-          x-parser-schema-id: <anonymous-schema-126>
+                  x-parser-schema-id: <anonymous-schema-134>
+              x-parser-schema-id: <anonymous-schema-128>
+          x-parser-schema-id: <anonymous-schema-127>
       x-parser-schema-id: SealExceptionRaisedEvent
     TrailerDwellExceededEvent:
       allOf:
@@ -11160,31 +12097,31 @@ components:
               properties:
                 trailer_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-136>
+                  x-parser-schema-id: <anonymous-schema-137>
                 site_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-137>
+                  x-parser-schema-id: <anonymous-schema-138>
                 kind:
                   type: string
                   description: >-
                     The trailer kind whose threshold was crossed (DRY_VAN,
                     REEFER, FLATBED, CONTAINER).
-                  x-parser-schema-id: <anonymous-schema-138>
+                  x-parser-schema-id: <anonymous-schema-139>
                 dwell_minutes:
                   type: integer
                   minimum: 0
-                  x-parser-schema-id: <anonymous-schema-139>
+                  x-parser-schema-id: <anonymous-schema-140>
                 threshold_minutes:
                   type: integer
                   minimum: 0
-                  x-parser-schema-id: <anonymous-schema-140>
+                  x-parser-schema-id: <anonymous-schema-141>
                 location_code:
                   type:
                     - string
                     - 'null'
-                  x-parser-schema-id: <anonymous-schema-141>
-              x-parser-schema-id: <anonymous-schema-135>
-          x-parser-schema-id: <anonymous-schema-134>
+                  x-parser-schema-id: <anonymous-schema-142>
+              x-parser-schema-id: <anonymous-schema-136>
+          x-parser-schema-id: <anonymous-schema-135>
       x-parser-schema-id: TrailerDwellExceededEvent
     YardCheckClosedEvent:
       allOf:
@@ -11244,14 +12181,14 @@ components:
               properties:
                 yard_check_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-144>
+                  x-parser-schema-id: <anonymous-schema-145>
                 site_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-145>
+                  x-parser-schema-id: <anonymous-schema-146>
                 closed_at:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-146>
+                  x-parser-schema-id: <anonymous-schema-147>
                 discrepancies:
                   type: array
                   description: One case per entry. May be empty (a clean check).
@@ -11266,24 +12203,24 @@ components:
                         description: >-
                           MISSING, UNEXPECTED or WRONG_LOCATION today; any
                           non-blank string is accepted.
-                        x-parser-schema-id: <anonymous-schema-149>
+                        x-parser-schema-id: <anonymous-schema-150>
                       location_code:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-150>
+                        x-parser-schema-id: <anonymous-schema-151>
                       trailer_id:
                         type:
                           - string
                           - 'null'
-                        x-parser-schema-id: <anonymous-schema-151>
+                        x-parser-schema-id: <anonymous-schema-152>
                       unit_number:
                         type:
                           - string
                           - 'null'
-                        x-parser-schema-id: <anonymous-schema-152>
-                    x-parser-schema-id: <anonymous-schema-148>
-                  x-parser-schema-id: <anonymous-schema-147>
-              x-parser-schema-id: <anonymous-schema-143>
-          x-parser-schema-id: <anonymous-schema-142>
+                        x-parser-schema-id: <anonymous-schema-153>
+                    x-parser-schema-id: <anonymous-schema-149>
+                  x-parser-schema-id: <anonymous-schema-148>
+              x-parser-schema-id: <anonymous-schema-144>
+          x-parser-schema-id: <anonymous-schema-143>
       x-parser-schema-id: YardCheckClosedEvent
     DockAppointmentNoShowEvent:
       allOf:
@@ -11341,34 +12278,34 @@ components:
               properties:
                 appointment_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-155>
+                  x-parser-schema-id: <anonymous-schema-156>
                 site_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-156>
+                  x-parser-schema-id: <anonymous-schema-157>
                 door_code:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-157>
+                  x-parser-schema-id: <anonymous-schema-158>
                 direction:
                   type: string
                   enum:
                     - INBOUND
                     - OUTBOUND
-                  x-parser-schema-id: <anonymous-schema-158>
+                  x-parser-schema-id: <anonymous-schema-159>
                 carrier_scac:
                   type:
                     - string
                     - 'null'
-                  x-parser-schema-id: <anonymous-schema-159>
+                  x-parser-schema-id: <anonymous-schema-160>
                 window_end:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-160>
+                  x-parser-schema-id: <anonymous-schema-161>
                 version:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-161>
-              x-parser-schema-id: <anonymous-schema-154>
-          x-parser-schema-id: <anonymous-schema-153>
+                  x-parser-schema-id: <anonymous-schema-162>
+              x-parser-schema-id: <anonymous-schema-155>
+          x-parser-schema-id: <anonymous-schema-154>
       x-parser-schema-id: DockAppointmentNoShowEvent
     ContainerSentToClarificationEvent:
       allOf:
@@ -11429,17 +12366,17 @@ components:
                 container_id:
                   type: string
                   description: The held container; the dedup subject.
-                  x-parser-schema-id: <anonymous-schema-164>
+                  x-parser-schema-id: <anonymous-schema-165>
                 transport_order_id:
                   type: string
                   description: >-
                     The transport whose leg found the problem; may name an
                     internal clarification move.
-                  x-parser-schema-id: <anonymous-schema-165>
+                  x-parser-schema-id: <anonymous-schema-166>
                 transport_request_id:
                   type: string
                   description: Absent for an internal clarification move.
-                  x-parser-schema-id: <anonymous-schema-166>
+                  x-parser-schema-id: <anonymous-schema-167>
                 reason:
                   type: string
                   enum:
@@ -11449,22 +12386,22 @@ components:
                     - CONTAINER_NOT_AT_PORT
                     - STORAGE_MAP_MISMATCH
                     - CONTAINER_ON_FAILED_ROBOT
-                  x-parser-schema-id: <anonymous-schema-167>
+                  x-parser-schema-id: <anonymous-schema-168>
                 scanned_container_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-168>
+                  x-parser-schema-id: <anonymous-schema-169>
                 detected_at_location:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-169>
+                  x-parser-schema-id: <anonymous-schema-170>
                 clarification_point:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-170>
+                  x-parser-schema-id: <anonymous-schema-171>
                 sent_at:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-171>
-              x-parser-schema-id: <anonymous-schema-163>
-          x-parser-schema-id: <anonymous-schema-162>
+                  x-parser-schema-id: <anonymous-schema-172>
+              x-parser-schema-id: <anonymous-schema-164>
+          x-parser-schema-id: <anonymous-schema-163>
       x-parser-schema-id: ContainerSentToClarificationEvent
     TransportFailedEvent:
       allOf:
@@ -11527,13 +12464,13 @@ components:
                 transport_order_id:
                   type: string
                   description: The failed order; the dedup subject.
-                  x-parser-schema-id: <anonymous-schema-174>
+                  x-parser-schema-id: <anonymous-schema-175>
                 transport_request_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-175>
+                  x-parser-schema-id: <anonymous-schema-176>
                 container_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-176>
+                  x-parser-schema-id: <anonymous-schema-177>
                 purpose:
                   type: string
                   enum:
@@ -11542,7 +12479,7 @@ components:
                     - REPLENISH
                     - OUTBOUND
                     - RETURN
-                  x-parser-schema-id: <anonymous-schema-177>
+                  x-parser-schema-id: <anonymous-schema-178>
                 reason:
                   type: string
                   enum:
@@ -11550,19 +12487,19 @@ components:
                     - SUBSYSTEM_FAULT
                     - CANCELLED
                     - TIMEOUT
-                  x-parser-schema-id: <anonymous-schema-178>
+                  x-parser-schema-id: <anonymous-schema-179>
                 subsystem_reason:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-179>
+                  x-parser-schema-id: <anonymous-schema-180>
                 container_location:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-180>
+                  x-parser-schema-id: <anonymous-schema-181>
                 failed_at:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-181>
-              x-parser-schema-id: <anonymous-schema-173>
-          x-parser-schema-id: <anonymous-schema-172>
+                  x-parser-schema-id: <anonymous-schema-182>
+              x-parser-schema-id: <anonymous-schema-174>
+          x-parser-schema-id: <anonymous-schema-173>
       x-parser-schema-id: TransportFailedEvent
     PackageMissedLoadEvent:
       allOf:
@@ -11625,36 +12562,36 @@ components:
                 package_id:
                   type: string
                   description: The missed package; the dedup subject.
-                  x-parser-schema-id: <anonymous-schema-227>
+                  x-parser-schema-id: <anonymous-schema-254>
                 load_id:
                   type: string
                   description: The load the package missed.
-                  x-parser-schema-id: <anonymous-schema-228>
+                  x-parser-schema-id: <anonymous-schema-255>
                 site_id:
                   type: string
                   description: The site part of the dedup key.
-                  x-parser-schema-id: <anonymous-schema-229>
+                  x-parser-schema-id: <anonymous-schema-256>
                 source_order_id:
                   type: string
                   description: Omitted when the manifest carried none.
-                  x-parser-schema-id: <anonymous-schema-230>
+                  x-parser-schema-id: <anonymous-schema-257>
                 cutoff:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-231>
+                  x-parser-schema-id: <anonymous-schema-258>
                 detected_at:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-232>
+                  x-parser-schema-id: <anonymous-schema-259>
                 version:
                   type: integer
                   minimum: 1
                   description: >-
                     The aggregate version after the change; not part of the
                     dedup key.
-                  x-parser-schema-id: <anonymous-schema-233>
-              x-parser-schema-id: <anonymous-schema-226>
-          x-parser-schema-id: <anonymous-schema-225>
+                  x-parser-schema-id: <anonymous-schema-260>
+              x-parser-schema-id: <anonymous-schema-253>
+          x-parser-schema-id: <anonymous-schema-252>
       x-parser-schema-id: PackageMissedLoadEvent
     DiscrepancyDetectedEvent:
       allOf:
@@ -11714,19 +12651,19 @@ components:
                 bin_id:
                   type: string
                   description: The bin whose count did not match system records.
-                  x-parser-schema-id: <anonymous-schema-184>
+                  x-parser-schema-id: <anonymous-schema-185>
                 counted:
                   type: integer
                   minimum: 0
                   description: Quantity physically counted in the bin.
-                  x-parser-schema-id: <anonymous-schema-185>
+                  x-parser-schema-id: <anonymous-schema-186>
                 system:
                   type: integer
                   minimum: 0
                   description: Quantity the system believed was in the bin.
-                  x-parser-schema-id: <anonymous-schema-186>
-              x-parser-schema-id: <anonymous-schema-183>
-          x-parser-schema-id: <anonymous-schema-182>
+                  x-parser-schema-id: <anonymous-schema-187>
+              x-parser-schema-id: <anonymous-schema-184>
+          x-parser-schema-id: <anonymous-schema-183>
       x-parser-schema-id: DiscrepancyDetectedEvent
     ItemUnlocatedEvent:
       allOf:
@@ -11787,22 +12724,298 @@ components:
                 stock_unit_id:
                   type: string
                   description: The StockUnit flagged Unlocated.
-                  x-parser-schema-id: <anonymous-schema-189>
+                  x-parser-schema-id: <anonymous-schema-190>
                 sku:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-190>
+                  x-parser-schema-id: <anonymous-schema-191>
                 bin_id:
                   type: string
                   description: The bin the stock was believed to be in.
-                  x-parser-schema-id: <anonymous-schema-191>
+                  x-parser-schema-id: <anonymous-schema-192>
                 quantity:
                   type: integer
                   minimum: 1
                   description: Quantity that could not be accounted for.
-                  x-parser-schema-id: <anonymous-schema-192>
-              x-parser-schema-id: <anonymous-schema-188>
-          x-parser-schema-id: <anonymous-schema-187>
+                  x-parser-schema-id: <anonymous-schema-193>
+              x-parser-schema-id: <anonymous-schema-189>
+          x-parser-schema-id: <anonymous-schema-188>
       x-parser-schema-id: ItemUnlocatedEvent
+    StoragePositionBlockedEvent:
+      allOf:
+        - type: object
+          required:
+            - specversion
+            - id
+            - source
+            - type
+            - subject
+            - time
+            - datacontenttype
+            - dataschema
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-1>
+            id:
+              type: string
+              format: uuid
+              x-parser-schema-id: <anonymous-schema-2>
+            source:
+              type: string
+              x-parser-schema-id: <anonymous-schema-3>
+            type:
+              type: string
+              x-parser-schema-id: <anonymous-schema-4>
+            subject:
+              type: string
+              description: >-
+                The aggregate instance id (the case id for case events; the
+                source type for the policy event).
+              x-parser-schema-id: <anonymous-schema-5>
+            time:
+              type: string
+              format: date-time
+              x-parser-schema-id: <anonymous-schema-6>
+            datacontenttype:
+              type: string
+              const: application/json
+              x-parser-schema-id: <anonymous-schema-7>
+            dataschema:
+              type: string
+              x-parser-schema-id: <anonymous-schema-8>
+          x-parser-schema-id: CloudEventEnvelope
+        - type: object
+          properties:
+            data:
+              type: object
+              required:
+                - block_id
+                - asrs_id
+                - storage_job_id
+                - reason
+                - blocked_at
+              properties:
+                block_id:
+                  type: string
+                  description: >-
+                    Opaque id of the position block (the case subject). Not a
+                    rack position.
+                  x-parser-schema-id: <anonymous-schema-241>
+                asrs_id:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-242>
+                storage_job_id:
+                  type: string
+                  description: The storage job whose PLC report found the mismatch.
+                  x-parser-schema-id: <anonymous-schema-243>
+                reason:
+                  type: string
+                  description: >-
+                    The PLC reason (POSITION_OCCUPIED,
+                    CONTAINER_NOT_AT_POSITION, POSITION_BLOCKED) or
+                    JOB_DONE_NOT_APPLICABLE.
+                  x-parser-schema-id: <anonymous-schema-244>
+                blocked_at:
+                  type: string
+                  format: date-time
+                  x-parser-schema-id: <anonymous-schema-245>
+              x-parser-schema-id: <anonymous-schema-240>
+          x-parser-schema-id: <anonymous-schema-239>
+      x-parser-schema-id: StoragePositionBlockedEvent
+    StoragePositionUnblockedEvent:
+      allOf:
+        - type: object
+          required:
+            - specversion
+            - id
+            - source
+            - type
+            - subject
+            - time
+            - datacontenttype
+            - dataschema
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-1>
+            id:
+              type: string
+              format: uuid
+              x-parser-schema-id: <anonymous-schema-2>
+            source:
+              type: string
+              x-parser-schema-id: <anonymous-schema-3>
+            type:
+              type: string
+              x-parser-schema-id: <anonymous-schema-4>
+            subject:
+              type: string
+              description: >-
+                The aggregate instance id (the case id for case events; the
+                source type for the policy event).
+              x-parser-schema-id: <anonymous-schema-5>
+            time:
+              type: string
+              format: date-time
+              x-parser-schema-id: <anonymous-schema-6>
+            datacontenttype:
+              type: string
+              const: application/json
+              x-parser-schema-id: <anonymous-schema-7>
+            dataschema:
+              type: string
+              x-parser-schema-id: <anonymous-schema-8>
+          x-parser-schema-id: CloudEventEnvelope
+        - type: object
+          properties:
+            data:
+              type: object
+              required:
+                - block_id
+                - asrs_id
+                - unblocked_at
+              properties:
+                block_id:
+                  type: string
+                  description: The block whose case auto-resolves.
+                  x-parser-schema-id: <anonymous-schema-248>
+                asrs_id:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-249>
+                unblocked_at:
+                  type: string
+                  format: date-time
+                  x-parser-schema-id: <anonymous-schema-250>
+                unblocked_by:
+                  type: string
+                  description: Who released it; absent when the caller did not say.
+                  x-parser-schema-id: <anonymous-schema-251>
+              x-parser-schema-id: <anonymous-schema-247>
+          x-parser-schema-id: <anonymous-schema-246>
+      x-parser-schema-id: StoragePositionUnblockedEvent
+    StagedHoldShortfallEvent:
+      allOf:
+        - type: object
+          required:
+            - specversion
+            - id
+            - source
+            - type
+            - subject
+            - time
+            - datacontenttype
+            - dataschema
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-1>
+            id:
+              type: string
+              format: uuid
+              x-parser-schema-id: <anonymous-schema-2>
+            source:
+              type: string
+              x-parser-schema-id: <anonymous-schema-3>
+            type:
+              type: string
+              x-parser-schema-id: <anonymous-schema-4>
+            subject:
+              type: string
+              description: >-
+                The aggregate instance id (the case id for case events; the
+                source type for the policy event).
+              x-parser-schema-id: <anonymous-schema-5>
+            time:
+              type: string
+              format: date-time
+              x-parser-schema-id: <anonymous-schema-6>
+            datacontenttype:
+              type: string
+              const: application/json
+              x-parser-schema-id: <anonymous-schema-7>
+            dataschema:
+              type: string
+              x-parser-schema-id: <anonymous-schema-8>
+          x-parser-schema-id: CloudEventEnvelope
+        - type: object
+          properties:
+            data:
+              type: object
+              required:
+                - sku
+                - reason
+                - receipt_id
+                - asn_number
+                - line_no
+                - requested_quantity
+                - moved_quantity
+                - shortfall_quantity
+                - at
+              properties:
+                sku:
+                  type: string
+                  description: The SKU of the held line (the subject).
+                  x-parser-schema-id: <anonymous-schema-196>
+                owner_ref:
+                  type: string
+                  description: Owner of the stock; absent for fleet-owned stock.
+                  x-parser-schema-id: <anonymous-schema-197>
+                reason:
+                  type: string
+                  enum:
+                    - QC_PENDING
+                    - SUSPECT
+                  description: The receiving hold reason.
+                  x-parser-schema-id: <anonymous-schema-198>
+                receipt_id:
+                  type: string
+                  description: >-
+                    The inbound receipt of the held line (first part of the case
+                    subject).
+                  x-parser-schema-id: <anonymous-schema-199>
+                asn_number:
+                  type: string
+                  description: The ASN of the receipt.
+                  x-parser-schema-id: <anonymous-schema-200>
+                line_no:
+                  type: integer
+                  minimum: 1
+                  description: The receipt line (second part of the case subject).
+                  x-parser-schema-id: <anonymous-schema-201>
+                requested_quantity:
+                  type: integer
+                  minimum: 1
+                  description: Good units the hold named.
+                  x-parser-schema-id: <anonymous-schema-202>
+                moved_quantity:
+                  type: integer
+                  minimum: 0
+                  description: Units that were still staged and moved into held stock.
+                  x-parser-schema-id: <anonymous-schema-203>
+                shortfall_quantity:
+                  type: integer
+                  minimum: 1
+                  description: Units not held (already stowed or never staged).
+                  x-parser-schema-id: <anonymous-schema-204>
+                held_unit_id:
+                  type: string
+                  description: >-
+                    The held unit the moved units went to; absent when nothing
+                    moved.
+                  x-parser-schema-id: <anonymous-schema-205>
+                at:
+                  type: string
+                  format: date-time
+                  x-parser-schema-id: <anonymous-schema-206>
+              x-parser-schema-id: <anonymous-schema-195>
+          x-parser-schema-id: <anonymous-schema-194>
+      x-parser-schema-id: StagedHoldShortfallEvent
     StockHeldEvent:
       allOf:
         - type: object
@@ -11866,16 +13079,16 @@ components:
                 held_unit_id:
                   type: string
                   description: The held unit id (the subject).
-                  x-parser-schema-id: <anonymous-schema-195>
+                  x-parser-schema-id: <anonymous-schema-209>
                 sku:
                   type: string
                   description: The SKU held.
-                  x-parser-schema-id: <anonymous-schema-196>
+                  x-parser-schema-id: <anonymous-schema-210>
                 quantity:
                   type: integer
                   minimum: 1
                   description: Eaches held.
-                  x-parser-schema-id: <anonymous-schema-197>
+                  x-parser-schema-id: <anonymous-schema-211>
                 reason:
                   type: string
                   enum:
@@ -11884,35 +13097,35 @@ components:
                     - SUSPECT
                     - OTHER
                   description: Why it is held.
-                  x-parser-schema-id: <anonymous-schema-198>
+                  x-parser-schema-id: <anonymous-schema-212>
                 receipt_id:
                   type: string
                   description: The inbound receipt the quantity came from.
-                  x-parser-schema-id: <anonymous-schema-199>
+                  x-parser-schema-id: <anonymous-schema-213>
                 asn_number:
                   type: string
                   description: The ASN of the receipt.
-                  x-parser-schema-id: <anonymous-schema-200>
+                  x-parser-schema-id: <anonymous-schema-214>
                 line_no:
                   type: integer
                   minimum: 1
                   description: The receipt line.
-                  x-parser-schema-id: <anonymous-schema-201>
+                  x-parser-schema-id: <anonymous-schema-215>
                 owner_ref:
                   type: string
                   description: Owner of the stock. Omitted for fleet-owned stock.
-                  x-parser-schema-id: <anonymous-schema-202>
+                  x-parser-schema-id: <anonymous-schema-216>
                 sscc:
                   type: string
                   description: The carton SSCC of the line. Omitted when it had none.
-                  x-parser-schema-id: <anonymous-schema-203>
+                  x-parser-schema-id: <anonymous-schema-217>
                 held_at:
                   type: string
                   format: date-time
                   description: When the unit was held.
-                  x-parser-schema-id: <anonymous-schema-204>
-              x-parser-schema-id: <anonymous-schema-194>
-          x-parser-schema-id: <anonymous-schema-193>
+                  x-parser-schema-id: <anonymous-schema-218>
+              x-parser-schema-id: <anonymous-schema-208>
+          x-parser-schema-id: <anonymous-schema-207>
       x-parser-schema-id: StockHeldEvent
     StockReleasedEvent:
       allOf:
@@ -11976,36 +13189,36 @@ components:
                 held_unit_id:
                   type: string
                   description: The held unit id (the subject).
-                  x-parser-schema-id: <anonymous-schema-207>
+                  x-parser-schema-id: <anonymous-schema-221>
                 sku:
                   type: string
                   description: The SKU held.
-                  x-parser-schema-id: <anonymous-schema-208>
+                  x-parser-schema-id: <anonymous-schema-222>
                 quantity:
                   type: integer
                   minimum: 1
                   description: Eaches released.
-                  x-parser-schema-id: <anonymous-schema-209>
+                  x-parser-schema-id: <anonymous-schema-223>
                 receipt_id:
                   type: string
                   description: The inbound receipt the quantity came from.
-                  x-parser-schema-id: <anonymous-schema-210>
+                  x-parser-schema-id: <anonymous-schema-224>
                 asn_number:
                   type: string
                   description: The ASN of the receipt.
-                  x-parser-schema-id: <anonymous-schema-211>
+                  x-parser-schema-id: <anonymous-schema-225>
                 line_no:
                   type: integer
                   minimum: 1
                   description: The receipt line.
-                  x-parser-schema-id: <anonymous-schema-212>
+                  x-parser-schema-id: <anonymous-schema-226>
                 released_at:
                   type: string
                   format: date-time
                   description: When the unit was released.
-                  x-parser-schema-id: <anonymous-schema-213>
-              x-parser-schema-id: <anonymous-schema-206>
-          x-parser-schema-id: <anonymous-schema-205>
+                  x-parser-schema-id: <anonymous-schema-227>
+              x-parser-schema-id: <anonymous-schema-220>
+          x-parser-schema-id: <anonymous-schema-219>
       x-parser-schema-id: StockReleasedEvent
     StockDispositionedEvent:
       allOf:
@@ -12071,16 +13284,16 @@ components:
                 held_unit_id:
                   type: string
                   description: The held unit id (the subject).
-                  x-parser-schema-id: <anonymous-schema-216>
+                  x-parser-schema-id: <anonymous-schema-230>
                 sku:
                   type: string
                   description: The SKU held.
-                  x-parser-schema-id: <anonymous-schema-217>
+                  x-parser-schema-id: <anonymous-schema-231>
                 quantity:
                   type: integer
                   minimum: 1
                   description: Eaches dispositioned.
-                  x-parser-schema-id: <anonymous-schema-218>
+                  x-parser-schema-id: <anonymous-schema-232>
                 disposition:
                   type: string
                   enum:
@@ -12089,7 +13302,7 @@ components:
                     - SCRAP
                     - REWORK
                   description: The decision.
-                  x-parser-schema-id: <anonymous-schema-219>
+                  x-parser-schema-id: <anonymous-schema-233>
                 reason:
                   type: string
                   enum:
@@ -12098,27 +13311,27 @@ components:
                     - SUSPECT
                     - OTHER
                   description: The hold reason after the decision.
-                  x-parser-schema-id: <anonymous-schema-220>
+                  x-parser-schema-id: <anonymous-schema-234>
                 receipt_id:
                   type: string
                   description: The inbound receipt the quantity came from.
-                  x-parser-schema-id: <anonymous-schema-221>
+                  x-parser-schema-id: <anonymous-schema-235>
                 asn_number:
                   type: string
                   description: The ASN of the receipt.
-                  x-parser-schema-id: <anonymous-schema-222>
+                  x-parser-schema-id: <anonymous-schema-236>
                 line_no:
                   type: integer
                   minimum: 1
                   description: The receipt line.
-                  x-parser-schema-id: <anonymous-schema-223>
+                  x-parser-schema-id: <anonymous-schema-237>
                 decided_at:
                   type: string
                   format: date-time
                   description: When it was decided.
-                  x-parser-schema-id: <anonymous-schema-224>
-              x-parser-schema-id: <anonymous-schema-215>
-          x-parser-schema-id: <anonymous-schema-214>
+                  x-parser-schema-id: <anonymous-schema-238>
+              x-parser-schema-id: <anonymous-schema-229>
+          x-parser-schema-id: <anonymous-schema-228>
       x-parser-schema-id: StockDispositionedEvent
 x-parser-spec-parsed: true
 x-parser-api-version: 3

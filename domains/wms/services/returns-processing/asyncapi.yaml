@@ -20,7 +20,7 @@ info:
     inventory-storage as a staged line (ADR 0001, ADR 0002).
 
 
-    **Published.** Three aggregates define seven event types (six are raised
+    **Published.** Three aggregates define nine event types (eight are raised
 
     by a use case today; `ReturnAuthorizationRejected` is declared and
 
@@ -42,7 +42,7 @@ info:
 
     `site_id`); `UnexpectedReturnReceived` is what exception-management turns
 
-    into a problem-solve case. Every one of the seven types is ALSO mirrored
+    into a problem-solve case. Every one of the nine types is ALSO mirrored
 
     on `warehouse.returns-processing.analytics` (dataschema
 
@@ -135,11 +135,16 @@ channels:
     publish:
       operationId: receiveReturnsProcessingEvents
       summary: Receive RMA, receipt and disposition events.
-      description: |
-        Subscribe to the reverse flow of goods: authorizations and their
-        rejections, arrivals and inspection grades, the policy decision per
+      description: >
+        Subscribe to the reverse flow of goods: authorizations, their
+
+        rejections, their receipt and closure (ADR 0014), arrivals and
+        inspection grades, the policy decision per
+
         inspected line and, only for a RESTOCK outcome, the staged line
+
         handed to inventory-storage. Route on the full `type`
+
         (`com.warehouse.wms.returns-processing.<entity>.<EventName>`).
       tags:
         - name: returns-processing
@@ -447,6 +452,270 @@ channels:
               returns ledger fact with no fleet consumer; its analytics twin is
               read only by this service's own projector (ADR 0007); consumed on
               demand
+            name: ReturnAuthorizationReceived
+            title: Return authorization received
+            summary: >-
+              The goods of an authorized return arrived; the RMA moved
+              AUTHORIZED to RECEIVED.
+            description: >
+              `type` =
+              `com.warehouse.wms.returns-processing.returnauthorization.ReturnAuthorizationReceived`;
+
+              subject and key = the rmaId. Raised when a receipt opened against
+              the RMA names it on a MATCHED line (ADR 0014); `received_at` is
+              the receipt's `opened_at`. An RMA that was not AUTHORIZED, or that
+              no local RMA backs (a network advice id), raises nothing.
+
+              Additive (ADR 0014): no existing message or field changed.
+            contentType: application/cloudevents+json
+            tags:
+              - name: returnauthorization
+            payload:
+              allOf:
+                - type: object
+                  required:
+                    - specversion
+                    - id
+                    - source
+                    - type
+                    - subject
+                    - time
+                    - datacontenttype
+                    - dataschema
+                    - data
+                  properties:
+                    specversion:
+                      type: string
+                      const: '1.0'
+                      x-parser-schema-id: <anonymous-schema-1>
+                    id:
+                      type: string
+                      format: uuid
+                      x-parser-schema-id: <anonymous-schema-2>
+                    source:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-3>
+                    type:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-4>
+                    subject:
+                      type: string
+                      description: The aggregate instance id (rmaId
+                      receiptId or dispositionId for this service's events).: null
+                      x-parser-schema-id: <anonymous-schema-5>
+                    time:
+                      type: string
+                      format: date-time
+                      x-parser-schema-id: <anonymous-schema-6>
+                    datacontenttype:
+                      type: string
+                      const: application/json
+                      x-parser-schema-id: <anonymous-schema-7>
+                    dataschema:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-8>
+                  x-parser-schema-id: CloudEventEnvelope
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      required:
+                        - rma_id
+                        - order_id
+                        - line_no
+                        - sku
+                        - quantity
+                        - site_id
+                        - received_at
+                      properties:
+                        rma_id:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-31>
+                        order_id:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-32>
+                        line_no:
+                          type: integer
+                          minimum: 1
+                          x-parser-schema-id: <anonymous-schema-33>
+                        sku:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-34>
+                        quantity:
+                          type: integer
+                          minimum: 1
+                          x-parser-schema-id: <anonymous-schema-35>
+                        site_id:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-36>
+                        received_at:
+                          type: string
+                          format: date-time
+                          x-parser-schema-id: <anonymous-schema-37>
+                      x-parser-schema-id: <anonymous-schema-30>
+                  x-parser-schema-id: <anonymous-schema-29>
+              x-parser-schema-id: ReturnAuthorizationReceivedEvent
+            examples:
+              - name: received
+                summary: >-
+                  The goods of an authorized return arrived; the RMA moved
+                  AUTHORIZED to RECEIVED.
+                payload:
+                  specversion: '1.0'
+                  id: 2d4f6a8c-0e1b-4d3a-9c5e-7f8a9b0c1d2e
+                  source: /warehouse/returns-processing
+                  type: >-
+                    com.warehouse.wms.returns-processing.returnauthorization.ReturnAuthorizationReceived
+                  subject: rma-6f7a8b9c-0d1e-4f2a-9b3c-4d5e6f7a8b90
+                  time: '2026-10-22T10:00:00Z'
+                  datacontenttype: application/json
+                  dataschema: >-
+                    urn:warehouse:returns-processing:events:ReturnAuthorizationReceived:v1
+                  data:
+                    rma_id: rma-6f7a8b9c-0d1e-4f2a-9b3c-4d5e6f7a8b90
+                    order_id: ord-7c9e2f1a
+                    line_no: 2
+                    sku: SKU-2
+                    quantity: 1
+                    site_id: site-1
+                    received_at: '2026-10-22T10:00:00Z'
+            messageId: returns-processing-ReturnAuthorizationReceived
+          - x-no-consumer-reason: >-
+              returns ledger fact with no fleet consumer; its analytics twin is
+              read only by this service's own projector (ADR 0007); consumed on
+              demand
+            name: ReturnAuthorizationClosed
+            title: Return authorization closed
+            summary: >-
+              Every matched line of the receipt that carried the goods is
+              dispositioned; the RMA moved RECEIVED to CLOSED (terminal).
+            description: >
+              `type` =
+              `com.warehouse.wms.returns-processing.returnauthorization.ReturnAuthorizationClosed`;
+
+              subject and key = the rmaId. Raised when the last MATCHED line of
+              the receipt naming a RECEIVED RMA is graded (ADR 0014). Quantities
+              are not summed against the RMA: a short return still closes.
+              Closing frees the order line for a new RMA.
+
+              Additive (ADR 0014): no existing message or field changed.
+            contentType: application/cloudevents+json
+            tags:
+              - name: returnauthorization
+            payload:
+              allOf:
+                - type: object
+                  required:
+                    - specversion
+                    - id
+                    - source
+                    - type
+                    - subject
+                    - time
+                    - datacontenttype
+                    - dataschema
+                    - data
+                  properties:
+                    specversion:
+                      type: string
+                      const: '1.0'
+                      x-parser-schema-id: <anonymous-schema-1>
+                    id:
+                      type: string
+                      format: uuid
+                      x-parser-schema-id: <anonymous-schema-2>
+                    source:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-3>
+                    type:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-4>
+                    subject:
+                      type: string
+                      description: The aggregate instance id (rmaId
+                      receiptId or dispositionId for this service's events).: null
+                      x-parser-schema-id: <anonymous-schema-5>
+                    time:
+                      type: string
+                      format: date-time
+                      x-parser-schema-id: <anonymous-schema-6>
+                    datacontenttype:
+                      type: string
+                      const: application/json
+                      x-parser-schema-id: <anonymous-schema-7>
+                    dataschema:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-8>
+                  x-parser-schema-id: CloudEventEnvelope
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      required:
+                        - rma_id
+                        - order_id
+                        - line_no
+                        - sku
+                        - quantity
+                        - site_id
+                        - closed_at
+                      properties:
+                        rma_id:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-40>
+                        order_id:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-41>
+                        line_no:
+                          type: integer
+                          minimum: 1
+                          x-parser-schema-id: <anonymous-schema-42>
+                        sku:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-43>
+                        quantity:
+                          type: integer
+                          minimum: 1
+                          x-parser-schema-id: <anonymous-schema-44>
+                        site_id:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-45>
+                        closed_at:
+                          type: string
+                          format: date-time
+                          x-parser-schema-id: <anonymous-schema-46>
+                      x-parser-schema-id: <anonymous-schema-39>
+                  x-parser-schema-id: <anonymous-schema-38>
+              x-parser-schema-id: ReturnAuthorizationClosedEvent
+            examples:
+              - name: closed
+                summary: >-
+                  Every matched line of the receipt that carried the goods is
+                  dispositioned; the RMA moved RECEIVED to CLOSED (terminal).
+                payload:
+                  specversion: '1.0'
+                  id: 3e5a7b9d-1f2c-4e4b-8d6f-8a9b0c1d2e3f
+                  source: /warehouse/returns-processing
+                  type: >-
+                    com.warehouse.wms.returns-processing.returnauthorization.ReturnAuthorizationClosed
+                  subject: rma-6f7a8b9c-0d1e-4f2a-9b3c-4d5e6f7a8b90
+                  time: '2026-10-22T10:07:00Z'
+                  datacontenttype: application/json
+                  dataschema: >-
+                    urn:warehouse:returns-processing:events:ReturnAuthorizationClosed:v1
+                  data:
+                    rma_id: rma-6f7a8b9c-0d1e-4f2a-9b3c-4d5e6f7a8b90
+                    order_id: ord-7c9e2f1a
+                    line_no: 2
+                    sku: SKU-2
+                    quantity: 1
+                    site_id: site-1
+                    closed_at: '2026-10-22T10:07:00Z'
+            messageId: returns-processing-ReturnAuthorizationClosed
+          - x-no-consumer-reason: >-
+              returns ledger fact with no fleet consumer; its analytics twin is
+              read only by this service's own projector (ADR 0007); consumed on
+              demand
             name: ReturnReceiptOpened
             title: Return receipt opened
             summary: >-
@@ -529,21 +798,21 @@ channels:
                       properties:
                         receipt_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-31>
+                          x-parser-schema-id: <anonymous-schema-49>
                         rma_id:
                           type: string
                           nullable: true
                           description: >-
                             The RMA the parcel was opened against; null when the
                             whole parcel is unexpected.
-                          x-parser-schema-id: <anonymous-schema-32>
+                          x-parser-schema-id: <anonymous-schema-50>
                         site_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-33>
+                          x-parser-schema-id: <anonymous-schema-51>
                         opened_at:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-34>
+                          x-parser-schema-id: <anonymous-schema-52>
                         lines:
                           type: array
                           minItems: 1
@@ -558,25 +827,25 @@ channels:
                               line_no:
                                 type: integer
                                 minimum: 1
-                                x-parser-schema-id: <anonymous-schema-36>
+                                x-parser-schema-id: <anonymous-schema-54>
                               sku:
                                 type: string
-                                x-parser-schema-id: <anonymous-schema-37>
+                                x-parser-schema-id: <anonymous-schema-55>
                               quantity:
                                 type: integer
                                 minimum: 1
-                                x-parser-schema-id: <anonymous-schema-38>
+                                x-parser-schema-id: <anonymous-schema-56>
                               rma_id:
                                 type: string
                                 nullable: true
                                 description: >-
                                   The RMA this line matches; null means the line
                                   is UNEXPECTED.
-                                x-parser-schema-id: <anonymous-schema-39>
+                                x-parser-schema-id: <anonymous-schema-57>
                             x-parser-schema-id: ReceiptLineData
-                          x-parser-schema-id: <anonymous-schema-35>
-                      x-parser-schema-id: <anonymous-schema-30>
-                  x-parser-schema-id: <anonymous-schema-29>
+                          x-parser-schema-id: <anonymous-schema-53>
+                      x-parser-schema-id: <anonymous-schema-48>
+                  x-parser-schema-id: <anonymous-schema-47>
               x-parser-schema-id: ReturnReceiptOpenedEvent
             examples:
               - name: opened
@@ -693,21 +962,21 @@ channels:
                       properties:
                         receipt_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-42>
+                          x-parser-schema-id: <anonymous-schema-60>
                         line_no:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-43>
+                          x-parser-schema-id: <anonymous-schema-61>
                         sku:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-44>
+                          x-parser-schema-id: <anonymous-schema-62>
                         quantity:
                           type: integer
                           minimum: 1
                           description: >-
                             The inspected quantity; never more than the received
                             quantity of the line.
-                          x-parser-schema-id: <anonymous-schema-45>
+                          x-parser-schema-id: <anonymous-schema-63>
                         grade:
                           type: string
                           enum:
@@ -715,24 +984,24 @@ channels:
                             - B
                             - C
                             - SCRAP
-                          x-parser-schema-id: <anonymous-schema-46>
+                          x-parser-schema-id: <anonymous-schema-64>
                         reason_codes:
                           type: array
                           nullable: true
                           items:
                             type: string
-                            x-parser-schema-id: <anonymous-schema-48>
+                            x-parser-schema-id: <anonymous-schema-66>
                           description: >-
                             Why the grade; e.g. CUSTOMER_DAMAGE, OPENED_BOX,
                             MISSING_PARTS. null when the inspection request sent
                             no reasonCodes.
-                          x-parser-schema-id: <anonymous-schema-47>
+                          x-parser-schema-id: <anonymous-schema-65>
                         inspected_at:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-49>
-                      x-parser-schema-id: <anonymous-schema-41>
-                  x-parser-schema-id: <anonymous-schema-40>
+                          x-parser-schema-id: <anonymous-schema-67>
+                      x-parser-schema-id: <anonymous-schema-59>
+                  x-parser-schema-id: <anonymous-schema-58>
               x-parser-schema-id: ReturnLineInspectedEvent
             examples:
               - name: inspected
@@ -833,27 +1102,27 @@ channels:
                       properties:
                         receipt_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-52>
+                          x-parser-schema-id: <anonymous-schema-70>
                         line_no:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-53>
+                          x-parser-schema-id: <anonymous-schema-71>
                         sku:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-54>
+                          x-parser-schema-id: <anonymous-schema-72>
                         quantity:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-55>
+                          x-parser-schema-id: <anonymous-schema-73>
                         site_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-56>
+                          x-parser-schema-id: <anonymous-schema-74>
                         received_at:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-57>
-                      x-parser-schema-id: <anonymous-schema-51>
-                  x-parser-schema-id: <anonymous-schema-50>
+                          x-parser-schema-id: <anonymous-schema-75>
+                      x-parser-schema-id: <anonymous-schema-69>
+                  x-parser-schema-id: <anonymous-schema-68>
               x-parser-schema-id: UnexpectedReturnReceivedEvent
             examples:
               - name: unexpected
@@ -969,21 +1238,21 @@ channels:
                       properties:
                         disposition_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-60>
+                          x-parser-schema-id: <anonymous-schema-78>
                         receipt_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-61>
+                          x-parser-schema-id: <anonymous-schema-79>
                         line_no:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-62>
+                          x-parser-schema-id: <anonymous-schema-80>
                         sku:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-63>
+                          x-parser-schema-id: <anonymous-schema-81>
                         quantity:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-64>
+                          x-parser-schema-id: <anonymous-schema-82>
                         grade:
                           type: string
                           enum:
@@ -991,7 +1260,7 @@ channels:
                             - B
                             - C
                             - SCRAP
-                          x-parser-schema-id: <anonymous-schema-65>
+                          x-parser-schema-id: <anonymous-schema-83>
                         outcome:
                           type: string
                           enum:
@@ -1000,29 +1269,29 @@ channels:
                             - LIQUIDATE
                             - DISPOSE
                             - RTV
-                          x-parser-schema-id: <anonymous-schema-66>
+                          x-parser-schema-id: <anonymous-schema-84>
                         policy_version:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-67>
+                          x-parser-schema-id: <anonymous-schema-85>
                         supersedes:
                           type: string
                           nullable: true
                           description: >-
                             The disposition this override supersedes; null on a
                             policy decision.
-                          x-parser-schema-id: <anonymous-schema-68>
+                          x-parser-schema-id: <anonymous-schema-86>
                         reason:
                           type: string
                           nullable: true
                           description: Mandatory on an override; null on a policy decision.
-                          x-parser-schema-id: <anonymous-schema-69>
+                          x-parser-schema-id: <anonymous-schema-87>
                         decided_at:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-70>
-                      x-parser-schema-id: <anonymous-schema-59>
-                  x-parser-schema-id: <anonymous-schema-58>
+                          x-parser-schema-id: <anonymous-schema-88>
+                      x-parser-schema-id: <anonymous-schema-77>
+                  x-parser-schema-id: <anonymous-schema-76>
               x-parser-schema-id: DispositionDecidedEvent
             examples:
               - name: decided
@@ -1143,30 +1412,30 @@ channels:
                       properties:
                         receipt_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-73>
+                          x-parser-schema-id: <anonymous-schema-91>
                         line_no:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-74>
+                          x-parser-schema-id: <anonymous-schema-92>
                         sku:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-75>
+                          x-parser-schema-id: <anonymous-schema-93>
                         quantity:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-76>
+                          x-parser-schema-id: <anonymous-schema-94>
                         condition:
                           type: string
                           const: Good
                           description: >-
                             inbound-receiving's ReceiptLineReceived carries this
                             field; a staged return line is always Good.
-                          x-parser-schema-id: <anonymous-schema-77>
+                          x-parser-schema-id: <anonymous-schema-95>
                         received_at:
                           type: string
                           format: date-time
                           description: When the line arrived on the receipt.
-                          x-parser-schema-id: <anonymous-schema-78>
+                          x-parser-schema-id: <anonymous-schema-96>
                         rma_id:
                           type: string
                           nullable: true
@@ -1174,18 +1443,18 @@ channels:
                             The RMA the line was authorized against; null when
                             the line is UNEXPECTED (a parcel line with no RMA
                             that was still inspected and restocked).
-                          x-parser-schema-id: <anonymous-schema-79>
+                          x-parser-schema-id: <anonymous-schema-97>
                         disposition_id:
                           type: string
                           description: >-
                             The RESTOCK disposition this staging belongs to; the
                             idempotency key downstream.
-                          x-parser-schema-id: <anonymous-schema-80>
+                          x-parser-schema-id: <anonymous-schema-98>
                         site_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-81>
-                      x-parser-schema-id: <anonymous-schema-72>
-                  x-parser-schema-id: <anonymous-schema-71>
+                          x-parser-schema-id: <anonymous-schema-99>
+                      x-parser-schema-id: <anonymous-schema-90>
+                  x-parser-schema-id: <anonymous-schema-89>
               x-parser-schema-id: ReturnLineStagedEvent
             examples:
               - name: staged
@@ -1221,21 +1490,29 @@ channels:
       (urn:warehouse:returns-processing:analytics:&lt;EventName>:v1). It is NOT
       an integration contract: the only consumer is this service's
       cmd/returns-projector (fixed group from `ANALYTICS_CONSUMER_GROUP`),
-      which folds five of the seven types into the analytical database (the
-      two authorization twins are acknowledged and ignored); its
+      which folds five of the nine types into the analytical database (the
+      four authorization twins are acknowledged and ignored); its
       deterministic poison goes to
       warehouse.returns-processing.analytics.dlq. Other contexts keep reading
       warehouse.returns-processing.events.
     subscribe:
       operationId: receiveReturnsProcessingAnalytics
       summary: Receive the analytics twin of every domain event.
-      description: |
+      description: >
         Payloads are byte-for-byte the integration payloads (ADR 0007);
+
         only the dataschema names the analytics stream. The projector folds
+
         `ReturnReceiptOpened`, `UnexpectedReturnReceived`,
+
         `ReturnLineInspected`, `DispositionDecided` and `ReturnLineStaged`
-        into the analytical facts; `ReturnAuthorized` and
-        `ReturnAuthorizationRejected` answer no report and are ignored.
+
+        into the analytical facts; `ReturnAuthorized`,
+        `ReturnAuthorizationRejected`,
+
+        `ReturnAuthorizationReceived` and `ReturnAuthorizationClosed` answer no
+
+        report and are ignored.
       tags:
         - name: analytics
       message:
@@ -1504,6 +1781,246 @@ channels:
                     rejection_code: LINE_NOT_MANIFESTED
                     rejected_at: '2026-10-21T09:31:00Z'
             messageId: returns-processing-ReturnAuthorizationRejectedAnalytics
+          - name: ReturnAuthorizationReceived
+            title: Return authorization received (analytics twin)
+            summary: >-
+              The analytics-stream twin of ReturnAuthorizationReceived (ADR
+              0007).
+            description: >-
+              Same `type`, `id`, `subject`, key and payload as the integration
+              message; `dataschema` =
+              `urn:warehouse:returns-processing:analytics:ReturnAuthorizationReceived:v1`.
+              Consumed only by cmd/returns-projector, which ignores it.
+            contentType: application/cloudevents+json
+            tags:
+              - name: analytics
+            payload:
+              allOf:
+                - type: object
+                  required:
+                    - specversion
+                    - id
+                    - source
+                    - type
+                    - subject
+                    - time
+                    - datacontenttype
+                    - dataschema
+                    - data
+                  properties:
+                    specversion:
+                      type: string
+                      const: '1.0'
+                      x-parser-schema-id: <anonymous-schema-1>
+                    id:
+                      type: string
+                      format: uuid
+                      x-parser-schema-id: <anonymous-schema-2>
+                    source:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-3>
+                    type:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-4>
+                    subject:
+                      type: string
+                      description: The aggregate instance id (rmaId
+                      receiptId or dispositionId for this service's events).: null
+                      x-parser-schema-id: <anonymous-schema-5>
+                    time:
+                      type: string
+                      format: date-time
+                      x-parser-schema-id: <anonymous-schema-6>
+                    datacontenttype:
+                      type: string
+                      const: application/json
+                      x-parser-schema-id: <anonymous-schema-7>
+                    dataschema:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-8>
+                  x-parser-schema-id: CloudEventEnvelope
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      required:
+                        - rma_id
+                        - order_id
+                        - line_no
+                        - sku
+                        - quantity
+                        - site_id
+                        - received_at
+                      properties:
+                        rma_id:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-31>
+                        order_id:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-32>
+                        line_no:
+                          type: integer
+                          minimum: 1
+                          x-parser-schema-id: <anonymous-schema-33>
+                        sku:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-34>
+                        quantity:
+                          type: integer
+                          minimum: 1
+                          x-parser-schema-id: <anonymous-schema-35>
+                        site_id:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-36>
+                        received_at:
+                          type: string
+                          format: date-time
+                          x-parser-schema-id: <anonymous-schema-37>
+                      x-parser-schema-id: <anonymous-schema-30>
+                  x-parser-schema-id: <anonymous-schema-29>
+              x-parser-schema-id: ReturnAuthorizationReceivedEvent
+            examples:
+              - name: received
+                summary: The analytics twin of the received example above.
+                payload:
+                  specversion: '1.0'
+                  id: 2d4f6a8c-0e1b-4d3a-9c5e-7f8a9b0c1d2e
+                  source: /warehouse/returns-processing
+                  type: >-
+                    com.warehouse.wms.returns-processing.returnauthorization.ReturnAuthorizationReceived
+                  subject: rma-6f7a8b9c-0d1e-4f2a-9b3c-4d5e6f7a8b90
+                  time: '2026-10-22T10:00:00Z'
+                  datacontenttype: application/json
+                  dataschema: >-
+                    urn:warehouse:returns-processing:analytics:ReturnAuthorizationReceived:v1
+                  data:
+                    rma_id: rma-6f7a8b9c-0d1e-4f2a-9b3c-4d5e6f7a8b90
+                    order_id: ord-7c9e2f1a
+                    line_no: 2
+                    sku: SKU-2
+                    quantity: 1
+                    site_id: site-1
+                    received_at: '2026-10-22T10:00:00Z'
+            messageId: returns-processing-ReturnAuthorizationReceivedAnalytics
+          - name: ReturnAuthorizationClosed
+            title: Return authorization closed (analytics twin)
+            summary: The analytics-stream twin of ReturnAuthorizationClosed (ADR 0007).
+            description: >-
+              Same `type`, `id`, `subject`, key and payload as the integration
+              message; `dataschema` =
+              `urn:warehouse:returns-processing:analytics:ReturnAuthorizationClosed:v1`.
+              Consumed only by cmd/returns-projector, which ignores it.
+            contentType: application/cloudevents+json
+            tags:
+              - name: analytics
+            payload:
+              allOf:
+                - type: object
+                  required:
+                    - specversion
+                    - id
+                    - source
+                    - type
+                    - subject
+                    - time
+                    - datacontenttype
+                    - dataschema
+                    - data
+                  properties:
+                    specversion:
+                      type: string
+                      const: '1.0'
+                      x-parser-schema-id: <anonymous-schema-1>
+                    id:
+                      type: string
+                      format: uuid
+                      x-parser-schema-id: <anonymous-schema-2>
+                    source:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-3>
+                    type:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-4>
+                    subject:
+                      type: string
+                      description: The aggregate instance id (rmaId
+                      receiptId or dispositionId for this service's events).: null
+                      x-parser-schema-id: <anonymous-schema-5>
+                    time:
+                      type: string
+                      format: date-time
+                      x-parser-schema-id: <anonymous-schema-6>
+                    datacontenttype:
+                      type: string
+                      const: application/json
+                      x-parser-schema-id: <anonymous-schema-7>
+                    dataschema:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-8>
+                  x-parser-schema-id: CloudEventEnvelope
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      required:
+                        - rma_id
+                        - order_id
+                        - line_no
+                        - sku
+                        - quantity
+                        - site_id
+                        - closed_at
+                      properties:
+                        rma_id:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-40>
+                        order_id:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-41>
+                        line_no:
+                          type: integer
+                          minimum: 1
+                          x-parser-schema-id: <anonymous-schema-42>
+                        sku:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-43>
+                        quantity:
+                          type: integer
+                          minimum: 1
+                          x-parser-schema-id: <anonymous-schema-44>
+                        site_id:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-45>
+                        closed_at:
+                          type: string
+                          format: date-time
+                          x-parser-schema-id: <anonymous-schema-46>
+                      x-parser-schema-id: <anonymous-schema-39>
+                  x-parser-schema-id: <anonymous-schema-38>
+              x-parser-schema-id: ReturnAuthorizationClosedEvent
+            examples:
+              - name: closed
+                summary: The analytics twin of the closed example above.
+                payload:
+                  specversion: '1.0'
+                  id: 3e5a7b9d-1f2c-4e4b-8d6f-8a9b0c1d2e3f
+                  source: /warehouse/returns-processing
+                  type: >-
+                    com.warehouse.wms.returns-processing.returnauthorization.ReturnAuthorizationClosed
+                  subject: rma-6f7a8b9c-0d1e-4f2a-9b3c-4d5e6f7a8b90
+                  time: '2026-10-22T10:07:00Z'
+                  datacontenttype: application/json
+                  dataschema: >-
+                    urn:warehouse:returns-processing:analytics:ReturnAuthorizationClosed:v1
+                  data:
+                    rma_id: rma-6f7a8b9c-0d1e-4f2a-9b3c-4d5e6f7a8b90
+                    order_id: ord-7c9e2f1a
+                    line_no: 2
+                    sku: SKU-2
+                    quantity: 1
+                    site_id: site-1
+                    closed_at: '2026-10-22T10:07:00Z'
+            messageId: returns-processing-ReturnAuthorizationClosedAnalytics
           - name: ReturnReceiptOpened
             title: Return receipt opened (analytics twin)
             summary: The analytics-stream twin of ReturnReceiptOpened (ADR 0007).
@@ -1574,21 +2091,21 @@ channels:
                       properties:
                         receipt_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-31>
+                          x-parser-schema-id: <anonymous-schema-49>
                         rma_id:
                           type: string
                           nullable: true
                           description: >-
                             The RMA the parcel was opened against; null when the
                             whole parcel is unexpected.
-                          x-parser-schema-id: <anonymous-schema-32>
+                          x-parser-schema-id: <anonymous-schema-50>
                         site_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-33>
+                          x-parser-schema-id: <anonymous-schema-51>
                         opened_at:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-34>
+                          x-parser-schema-id: <anonymous-schema-52>
                         lines:
                           type: array
                           minItems: 1
@@ -1603,25 +2120,25 @@ channels:
                               line_no:
                                 type: integer
                                 minimum: 1
-                                x-parser-schema-id: <anonymous-schema-36>
+                                x-parser-schema-id: <anonymous-schema-54>
                               sku:
                                 type: string
-                                x-parser-schema-id: <anonymous-schema-37>
+                                x-parser-schema-id: <anonymous-schema-55>
                               quantity:
                                 type: integer
                                 minimum: 1
-                                x-parser-schema-id: <anonymous-schema-38>
+                                x-parser-schema-id: <anonymous-schema-56>
                               rma_id:
                                 type: string
                                 nullable: true
                                 description: >-
                                   The RMA this line matches; null means the line
                                   is UNEXPECTED.
-                                x-parser-schema-id: <anonymous-schema-39>
+                                x-parser-schema-id: <anonymous-schema-57>
                             x-parser-schema-id: ReceiptLineData
-                          x-parser-schema-id: <anonymous-schema-35>
-                      x-parser-schema-id: <anonymous-schema-30>
-                  x-parser-schema-id: <anonymous-schema-29>
+                          x-parser-schema-id: <anonymous-schema-53>
+                      x-parser-schema-id: <anonymous-schema-48>
+                  x-parser-schema-id: <anonymous-schema-47>
               x-parser-schema-id: ReturnReceiptOpenedEvent
             examples:
               - name: opened
@@ -1723,21 +2240,21 @@ channels:
                       properties:
                         receipt_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-42>
+                          x-parser-schema-id: <anonymous-schema-60>
                         line_no:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-43>
+                          x-parser-schema-id: <anonymous-schema-61>
                         sku:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-44>
+                          x-parser-schema-id: <anonymous-schema-62>
                         quantity:
                           type: integer
                           minimum: 1
                           description: >-
                             The inspected quantity; never more than the received
                             quantity of the line.
-                          x-parser-schema-id: <anonymous-schema-45>
+                          x-parser-schema-id: <anonymous-schema-63>
                         grade:
                           type: string
                           enum:
@@ -1745,24 +2262,24 @@ channels:
                             - B
                             - C
                             - SCRAP
-                          x-parser-schema-id: <anonymous-schema-46>
+                          x-parser-schema-id: <anonymous-schema-64>
                         reason_codes:
                           type: array
                           nullable: true
                           items:
                             type: string
-                            x-parser-schema-id: <anonymous-schema-48>
+                            x-parser-schema-id: <anonymous-schema-66>
                           description: >-
                             Why the grade; e.g. CUSTOMER_DAMAGE, OPENED_BOX,
                             MISSING_PARTS. null when the inspection request sent
                             no reasonCodes.
-                          x-parser-schema-id: <anonymous-schema-47>
+                          x-parser-schema-id: <anonymous-schema-65>
                         inspected_at:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-49>
-                      x-parser-schema-id: <anonymous-schema-41>
-                  x-parser-schema-id: <anonymous-schema-40>
+                          x-parser-schema-id: <anonymous-schema-67>
+                      x-parser-schema-id: <anonymous-schema-59>
+                  x-parser-schema-id: <anonymous-schema-58>
               x-parser-schema-id: ReturnLineInspectedEvent
             examples:
               - name: inspected
@@ -1859,27 +2376,27 @@ channels:
                       properties:
                         receipt_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-52>
+                          x-parser-schema-id: <anonymous-schema-70>
                         line_no:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-53>
+                          x-parser-schema-id: <anonymous-schema-71>
                         sku:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-54>
+                          x-parser-schema-id: <anonymous-schema-72>
                         quantity:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-55>
+                          x-parser-schema-id: <anonymous-schema-73>
                         site_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-56>
+                          x-parser-schema-id: <anonymous-schema-74>
                         received_at:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-57>
-                      x-parser-schema-id: <anonymous-schema-51>
-                  x-parser-schema-id: <anonymous-schema-50>
+                          x-parser-schema-id: <anonymous-schema-75>
+                      x-parser-schema-id: <anonymous-schema-69>
+                  x-parser-schema-id: <anonymous-schema-68>
               x-parser-schema-id: UnexpectedReturnReceivedEvent
             examples:
               - name: unexpected
@@ -1980,21 +2497,21 @@ channels:
                       properties:
                         disposition_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-60>
+                          x-parser-schema-id: <anonymous-schema-78>
                         receipt_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-61>
+                          x-parser-schema-id: <anonymous-schema-79>
                         line_no:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-62>
+                          x-parser-schema-id: <anonymous-schema-80>
                         sku:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-63>
+                          x-parser-schema-id: <anonymous-schema-81>
                         quantity:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-64>
+                          x-parser-schema-id: <anonymous-schema-82>
                         grade:
                           type: string
                           enum:
@@ -2002,7 +2519,7 @@ channels:
                             - B
                             - C
                             - SCRAP
-                          x-parser-schema-id: <anonymous-schema-65>
+                          x-parser-schema-id: <anonymous-schema-83>
                         outcome:
                           type: string
                           enum:
@@ -2011,29 +2528,29 @@ channels:
                             - LIQUIDATE
                             - DISPOSE
                             - RTV
-                          x-parser-schema-id: <anonymous-schema-66>
+                          x-parser-schema-id: <anonymous-schema-84>
                         policy_version:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-67>
+                          x-parser-schema-id: <anonymous-schema-85>
                         supersedes:
                           type: string
                           nullable: true
                           description: >-
                             The disposition this override supersedes; null on a
                             policy decision.
-                          x-parser-schema-id: <anonymous-schema-68>
+                          x-parser-schema-id: <anonymous-schema-86>
                         reason:
                           type: string
                           nullable: true
                           description: Mandatory on an override; null on a policy decision.
-                          x-parser-schema-id: <anonymous-schema-69>
+                          x-parser-schema-id: <anonymous-schema-87>
                         decided_at:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-70>
-                      x-parser-schema-id: <anonymous-schema-59>
-                  x-parser-schema-id: <anonymous-schema-58>
+                          x-parser-schema-id: <anonymous-schema-88>
+                      x-parser-schema-id: <anonymous-schema-77>
+                  x-parser-schema-id: <anonymous-schema-76>
               x-parser-schema-id: DispositionDecidedEvent
             examples:
               - name: decided
@@ -2136,30 +2653,30 @@ channels:
                       properties:
                         receipt_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-73>
+                          x-parser-schema-id: <anonymous-schema-91>
                         line_no:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-74>
+                          x-parser-schema-id: <anonymous-schema-92>
                         sku:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-75>
+                          x-parser-schema-id: <anonymous-schema-93>
                         quantity:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-76>
+                          x-parser-schema-id: <anonymous-schema-94>
                         condition:
                           type: string
                           const: Good
                           description: >-
                             inbound-receiving's ReceiptLineReceived carries this
                             field; a staged return line is always Good.
-                          x-parser-schema-id: <anonymous-schema-77>
+                          x-parser-schema-id: <anonymous-schema-95>
                         received_at:
                           type: string
                           format: date-time
                           description: When the line arrived on the receipt.
-                          x-parser-schema-id: <anonymous-schema-78>
+                          x-parser-schema-id: <anonymous-schema-96>
                         rma_id:
                           type: string
                           nullable: true
@@ -2167,18 +2684,18 @@ channels:
                             The RMA the line was authorized against; null when
                             the line is UNEXPECTED (a parcel line with no RMA
                             that was still inspected and restocked).
-                          x-parser-schema-id: <anonymous-schema-79>
+                          x-parser-schema-id: <anonymous-schema-97>
                         disposition_id:
                           type: string
                           description: >-
                             The RESTOCK disposition this staging belongs to; the
                             idempotency key downstream.
-                          x-parser-schema-id: <anonymous-schema-80>
+                          x-parser-schema-id: <anonymous-schema-98>
                         site_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-81>
-                      x-parser-schema-id: <anonymous-schema-72>
-                  x-parser-schema-id: <anonymous-schema-71>
+                          x-parser-schema-id: <anonymous-schema-99>
+                      x-parser-schema-id: <anonymous-schema-90>
+                  x-parser-schema-id: <anonymous-schema-89>
               x-parser-schema-id: ReturnLineStagedEvent
             examples:
               - name: staged
@@ -2318,40 +2835,40 @@ channels:
                   properties:
                     sku:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-84>
+                      x-parser-schema-id: <anonymous-schema-102>
                     handling_tags:
                       type: array
                       items:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-86>
+                        x-parser-schema-id: <anonymous-schema-104>
                       description: >-
                         e.g. Hazmat, TemperatureSensitive; empty for an untagged
                         SKU.
-                      x-parser-schema-id: <anonymous-schema-85>
+                      x-parser-schema-id: <anonymous-schema-103>
                     temperature_class:
                       type: string
                       description: >-
                         Ambient, Chilled, Frozen or the producer's empty
                         default.
-                      x-parser-schema-id: <anonymous-schema-87>
+                      x-parser-schema-id: <anonymous-schema-105>
                     dot_hazard_class:
                       type: integer
                       minimum: 0
                       description: The DOT hazard class; 0 means the SKU carries no rating.
-                      x-parser-schema-id: <anonymous-schema-88>
+                      x-parser-schema-id: <anonymous-schema-106>
                     classification_source:
                       type: string
                       description: native or imported.
-                      x-parser-schema-id: <anonymous-schema-89>
+                      x-parser-schema-id: <anonymous-schema-107>
                     version:
                       type: integer
                       minimum: 1
                       description: >-
                         Per-SKU monotonically increasing; apply only when
                         greater than the stored one.
-                      x-parser-schema-id: <anonymous-schema-90>
-                  x-parser-schema-id: <anonymous-schema-83>
-              x-parser-schema-id: <anonymous-schema-82>
+                      x-parser-schema-id: <anonymous-schema-108>
+                  x-parser-schema-id: <anonymous-schema-101>
+              x-parser-schema-id: <anonymous-schema-100>
           x-parser-schema-id: ProductClassifiedEvent
         examples:
           - name: hazmatFrozen
@@ -2480,11 +2997,11 @@ channels:
                       properties:
                         order_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-93>
+                          x-parser-schema-id: <anonymous-schema-111>
                         promise_date:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-94>
+                          x-parser-schema-id: <anonymous-schema-112>
                         lines:
                           type: array
                           minItems: 1
@@ -2503,23 +3020,23 @@ channels:
                               line_no:
                                 type: integer
                                 minimum: 1
-                                x-parser-schema-id: <anonymous-schema-96>
+                                x-parser-schema-id: <anonymous-schema-114>
                               sku:
                                 type: string
-                                x-parser-schema-id: <anonymous-schema-97>
+                                x-parser-schema-id: <anonymous-schema-115>
                               path_id:
                                 type: string
-                                x-parser-schema-id: <anonymous-schema-98>
+                                x-parser-schema-id: <anonymous-schema-116>
                               gift_wrap:
                                 type: boolean
-                                x-parser-schema-id: <anonymous-schema-99>
+                                x-parser-schema-id: <anonymous-schema-117>
                               fulfillment_class:
                                 type: string
-                                x-parser-schema-id: <anonymous-schema-100>
+                                x-parser-schema-id: <anonymous-schema-118>
                             x-parser-schema-id: AllocatedLine
-                          x-parser-schema-id: <anonymous-schema-95>
-                      x-parser-schema-id: <anonymous-schema-92>
-                  x-parser-schema-id: <anonymous-schema-91>
+                          x-parser-schema-id: <anonymous-schema-113>
+                      x-parser-schema-id: <anonymous-schema-110>
+                  x-parser-schema-id: <anonymous-schema-109>
               x-parser-schema-id: OrderAllocatedEvent
             examples:
               - name: allocated
@@ -2622,11 +3139,11 @@ channels:
                       properties:
                         order_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-103>
+                          x-parser-schema-id: <anonymous-schema-121>
                         promise_date:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-104>
+                          x-parser-schema-id: <anonymous-schema-122>
                         lines:
                           type: array
                           minItems: 1
@@ -2648,23 +3165,23 @@ channels:
                               line_no:
                                 type: integer
                                 minimum: 1
-                                x-parser-schema-id: <anonymous-schema-96>
+                                x-parser-schema-id: <anonymous-schema-114>
                               sku:
                                 type: string
-                                x-parser-schema-id: <anonymous-schema-97>
+                                x-parser-schema-id: <anonymous-schema-115>
                               path_id:
                                 type: string
-                                x-parser-schema-id: <anonymous-schema-98>
+                                x-parser-schema-id: <anonymous-schema-116>
                               gift_wrap:
                                 type: boolean
-                                x-parser-schema-id: <anonymous-schema-99>
+                                x-parser-schema-id: <anonymous-schema-117>
                               fulfillment_class:
                                 type: string
-                                x-parser-schema-id: <anonymous-schema-100>
+                                x-parser-schema-id: <anonymous-schema-118>
                             x-parser-schema-id: AllocatedLine
-                          x-parser-schema-id: <anonymous-schema-105>
-                      x-parser-schema-id: <anonymous-schema-102>
-                  x-parser-schema-id: <anonymous-schema-101>
+                          x-parser-schema-id: <anonymous-schema-123>
+                      x-parser-schema-id: <anonymous-schema-120>
+                  x-parser-schema-id: <anonymous-schema-119>
               x-parser-schema-id: OrderPartiallyAllocatedEvent
             examples:
               - name: partiallyAllocated
@@ -2789,13 +3306,13 @@ channels:
                   properties:
                     package_id:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-108>
+                      x-parser-schema-id: <anonymous-schema-126>
                     order_ref:
                       type: string
                       description: The WES work unit id {order_id}-line-{line_no}.
-                      x-parser-schema-id: <anonymous-schema-109>
-                  x-parser-schema-id: <anonymous-schema-107>
-              x-parser-schema-id: <anonymous-schema-106>
+                      x-parser-schema-id: <anonymous-schema-127>
+                  x-parser-schema-id: <anonymous-schema-125>
+              x-parser-schema-id: <anonymous-schema-124>
           x-parser-schema-id: PackageManifestedEvent
         examples:
           - name: manifested
@@ -3106,6 +3623,270 @@ components:
               rejection_code: LINE_NOT_MANIFESTED
               rejected_at: '2026-10-21T09:31:00Z'
       messageId: returns-processing-ReturnAuthorizationRejected
+    ReturnAuthorizationReceived:
+      x-no-consumer-reason: >-
+        returns ledger fact with no fleet consumer; its analytics twin is read
+        only by this service's own projector (ADR 0007); consumed on demand
+      name: ReturnAuthorizationReceived
+      title: Return authorization received
+      summary: >-
+        The goods of an authorized return arrived; the RMA moved AUTHORIZED to
+        RECEIVED.
+      description: >
+        `type` =
+        `com.warehouse.wms.returns-processing.returnauthorization.ReturnAuthorizationReceived`;
+
+        subject and key = the rmaId. Raised when a receipt opened against the
+        RMA names it on a MATCHED line (ADR 0014); `received_at` is the
+        receipt's `opened_at`. An RMA that was not AUTHORIZED, or that no local
+        RMA backs (a network advice id), raises nothing.
+
+        Additive (ADR 0014): no existing message or field changed.
+      contentType: application/cloudevents+json
+      tags:
+        - name: returnauthorization
+      payload:
+        allOf:
+          - type: object
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                format: uuid
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                description: The aggregate instance id (rmaId
+                receiptId or dispositionId for this service's events).: null
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                x-parser-schema-id: <anonymous-schema-8>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            properties:
+              data:
+                type: object
+                required:
+                  - rma_id
+                  - order_id
+                  - line_no
+                  - sku
+                  - quantity
+                  - site_id
+                  - received_at
+                properties:
+                  rma_id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-31>
+                  order_id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-32>
+                  line_no:
+                    type: integer
+                    minimum: 1
+                    x-parser-schema-id: <anonymous-schema-33>
+                  sku:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-34>
+                  quantity:
+                    type: integer
+                    minimum: 1
+                    x-parser-schema-id: <anonymous-schema-35>
+                  site_id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-36>
+                  received_at:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-37>
+                x-parser-schema-id: <anonymous-schema-30>
+            x-parser-schema-id: <anonymous-schema-29>
+        x-parser-schema-id: ReturnAuthorizationReceivedEvent
+      examples:
+        - name: received
+          summary: >-
+            The goods of an authorized return arrived; the RMA moved AUTHORIZED
+            to RECEIVED.
+          payload:
+            specversion: '1.0'
+            id: 2d4f6a8c-0e1b-4d3a-9c5e-7f8a9b0c1d2e
+            source: /warehouse/returns-processing
+            type: >-
+              com.warehouse.wms.returns-processing.returnauthorization.ReturnAuthorizationReceived
+            subject: rma-6f7a8b9c-0d1e-4f2a-9b3c-4d5e6f7a8b90
+            time: '2026-10-22T10:00:00Z'
+            datacontenttype: application/json
+            dataschema: >-
+              urn:warehouse:returns-processing:events:ReturnAuthorizationReceived:v1
+            data:
+              rma_id: rma-6f7a8b9c-0d1e-4f2a-9b3c-4d5e6f7a8b90
+              order_id: ord-7c9e2f1a
+              line_no: 2
+              sku: SKU-2
+              quantity: 1
+              site_id: site-1
+              received_at: '2026-10-22T10:00:00Z'
+      messageId: returns-processing-ReturnAuthorizationReceived
+    ReturnAuthorizationClosed:
+      x-no-consumer-reason: >-
+        returns ledger fact with no fleet consumer; its analytics twin is read
+        only by this service's own projector (ADR 0007); consumed on demand
+      name: ReturnAuthorizationClosed
+      title: Return authorization closed
+      summary: >-
+        Every matched line of the receipt that carried the goods is
+        dispositioned; the RMA moved RECEIVED to CLOSED (terminal).
+      description: >
+        `type` =
+        `com.warehouse.wms.returns-processing.returnauthorization.ReturnAuthorizationClosed`;
+
+        subject and key = the rmaId. Raised when the last MATCHED line of the
+        receipt naming a RECEIVED RMA is graded (ADR 0014). Quantities are not
+        summed against the RMA: a short return still closes. Closing frees the
+        order line for a new RMA.
+
+        Additive (ADR 0014): no existing message or field changed.
+      contentType: application/cloudevents+json
+      tags:
+        - name: returnauthorization
+      payload:
+        allOf:
+          - type: object
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                format: uuid
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                description: The aggregate instance id (rmaId
+                receiptId or dispositionId for this service's events).: null
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                x-parser-schema-id: <anonymous-schema-8>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            properties:
+              data:
+                type: object
+                required:
+                  - rma_id
+                  - order_id
+                  - line_no
+                  - sku
+                  - quantity
+                  - site_id
+                  - closed_at
+                properties:
+                  rma_id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-40>
+                  order_id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-41>
+                  line_no:
+                    type: integer
+                    minimum: 1
+                    x-parser-schema-id: <anonymous-schema-42>
+                  sku:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-43>
+                  quantity:
+                    type: integer
+                    minimum: 1
+                    x-parser-schema-id: <anonymous-schema-44>
+                  site_id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-45>
+                  closed_at:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-46>
+                x-parser-schema-id: <anonymous-schema-39>
+            x-parser-schema-id: <anonymous-schema-38>
+        x-parser-schema-id: ReturnAuthorizationClosedEvent
+      examples:
+        - name: closed
+          summary: >-
+            Every matched line of the receipt that carried the goods is
+            dispositioned; the RMA moved RECEIVED to CLOSED (terminal).
+          payload:
+            specversion: '1.0'
+            id: 3e5a7b9d-1f2c-4e4b-8d6f-8a9b0c1d2e3f
+            source: /warehouse/returns-processing
+            type: >-
+              com.warehouse.wms.returns-processing.returnauthorization.ReturnAuthorizationClosed
+            subject: rma-6f7a8b9c-0d1e-4f2a-9b3c-4d5e6f7a8b90
+            time: '2026-10-22T10:07:00Z'
+            datacontenttype: application/json
+            dataschema: >-
+              urn:warehouse:returns-processing:events:ReturnAuthorizationClosed:v1
+            data:
+              rma_id: rma-6f7a8b9c-0d1e-4f2a-9b3c-4d5e6f7a8b90
+              order_id: ord-7c9e2f1a
+              line_no: 2
+              sku: SKU-2
+              quantity: 1
+              site_id: site-1
+              closed_at: '2026-10-22T10:07:00Z'
+      messageId: returns-processing-ReturnAuthorizationClosed
     ReturnReceiptOpened:
       x-no-consumer-reason: >-
         returns ledger fact with no fleet consumer; its analytics twin is read
@@ -3189,21 +3970,21 @@ components:
                 properties:
                   receipt_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-31>
+                    x-parser-schema-id: <anonymous-schema-49>
                   rma_id:
                     type: string
                     nullable: true
                     description: >-
                       The RMA the parcel was opened against; null when the whole
                       parcel is unexpected.
-                    x-parser-schema-id: <anonymous-schema-32>
+                    x-parser-schema-id: <anonymous-schema-50>
                   site_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-33>
+                    x-parser-schema-id: <anonymous-schema-51>
                   opened_at:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-34>
+                    x-parser-schema-id: <anonymous-schema-52>
                   lines:
                     type: array
                     minItems: 1
@@ -3218,25 +3999,25 @@ components:
                         line_no:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-36>
+                          x-parser-schema-id: <anonymous-schema-54>
                         sku:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-37>
+                          x-parser-schema-id: <anonymous-schema-55>
                         quantity:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-38>
+                          x-parser-schema-id: <anonymous-schema-56>
                         rma_id:
                           type: string
                           nullable: true
                           description: >-
                             The RMA this line matches; null means the line is
                             UNEXPECTED.
-                          x-parser-schema-id: <anonymous-schema-39>
+                          x-parser-schema-id: <anonymous-schema-57>
                       x-parser-schema-id: ReceiptLineData
-                    x-parser-schema-id: <anonymous-schema-35>
-                x-parser-schema-id: <anonymous-schema-30>
-            x-parser-schema-id: <anonymous-schema-29>
+                    x-parser-schema-id: <anonymous-schema-53>
+                x-parser-schema-id: <anonymous-schema-48>
+            x-parser-schema-id: <anonymous-schema-47>
         x-parser-schema-id: ReturnReceiptOpenedEvent
       examples:
         - name: opened
@@ -3349,21 +4130,21 @@ components:
                 properties:
                   receipt_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-42>
+                    x-parser-schema-id: <anonymous-schema-60>
                   line_no:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-43>
+                    x-parser-schema-id: <anonymous-schema-61>
                   sku:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-44>
+                    x-parser-schema-id: <anonymous-schema-62>
                   quantity:
                     type: integer
                     minimum: 1
                     description: >-
                       The inspected quantity; never more than the received
                       quantity of the line.
-                    x-parser-schema-id: <anonymous-schema-45>
+                    x-parser-schema-id: <anonymous-schema-63>
                   grade:
                     type: string
                     enum:
@@ -3371,24 +4152,24 @@ components:
                       - B
                       - C
                       - SCRAP
-                    x-parser-schema-id: <anonymous-schema-46>
+                    x-parser-schema-id: <anonymous-schema-64>
                   reason_codes:
                     type: array
                     nullable: true
                     items:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-48>
+                      x-parser-schema-id: <anonymous-schema-66>
                     description: >-
                       Why the grade; e.g. CUSTOMER_DAMAGE, OPENED_BOX,
                       MISSING_PARTS. null when the inspection request sent no
                       reasonCodes.
-                    x-parser-schema-id: <anonymous-schema-47>
+                    x-parser-schema-id: <anonymous-schema-65>
                   inspected_at:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-49>
-                x-parser-schema-id: <anonymous-schema-41>
-            x-parser-schema-id: <anonymous-schema-40>
+                    x-parser-schema-id: <anonymous-schema-67>
+                x-parser-schema-id: <anonymous-schema-59>
+            x-parser-schema-id: <anonymous-schema-58>
         x-parser-schema-id: ReturnLineInspectedEvent
       examples:
         - name: inspected
@@ -3486,27 +4267,27 @@ components:
                 properties:
                   receipt_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-52>
+                    x-parser-schema-id: <anonymous-schema-70>
                   line_no:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-53>
+                    x-parser-schema-id: <anonymous-schema-71>
                   sku:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-54>
+                    x-parser-schema-id: <anonymous-schema-72>
                   quantity:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-55>
+                    x-parser-schema-id: <anonymous-schema-73>
                   site_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-56>
+                    x-parser-schema-id: <anonymous-schema-74>
                   received_at:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-57>
-                x-parser-schema-id: <anonymous-schema-51>
-            x-parser-schema-id: <anonymous-schema-50>
+                    x-parser-schema-id: <anonymous-schema-75>
+                x-parser-schema-id: <anonymous-schema-69>
+            x-parser-schema-id: <anonymous-schema-68>
         x-parser-schema-id: UnexpectedReturnReceivedEvent
       examples:
         - name: unexpected
@@ -3619,21 +4400,21 @@ components:
                 properties:
                   disposition_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-60>
+                    x-parser-schema-id: <anonymous-schema-78>
                   receipt_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-61>
+                    x-parser-schema-id: <anonymous-schema-79>
                   line_no:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-62>
+                    x-parser-schema-id: <anonymous-schema-80>
                   sku:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-63>
+                    x-parser-schema-id: <anonymous-schema-81>
                   quantity:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-64>
+                    x-parser-schema-id: <anonymous-schema-82>
                   grade:
                     type: string
                     enum:
@@ -3641,7 +4422,7 @@ components:
                       - B
                       - C
                       - SCRAP
-                    x-parser-schema-id: <anonymous-schema-65>
+                    x-parser-schema-id: <anonymous-schema-83>
                   outcome:
                     type: string
                     enum:
@@ -3650,29 +4431,29 @@ components:
                       - LIQUIDATE
                       - DISPOSE
                       - RTV
-                    x-parser-schema-id: <anonymous-schema-66>
+                    x-parser-schema-id: <anonymous-schema-84>
                   policy_version:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-67>
+                    x-parser-schema-id: <anonymous-schema-85>
                   supersedes:
                     type: string
                     nullable: true
                     description: >-
                       The disposition this override supersedes; null on a policy
                       decision.
-                    x-parser-schema-id: <anonymous-schema-68>
+                    x-parser-schema-id: <anonymous-schema-86>
                   reason:
                     type: string
                     nullable: true
                     description: Mandatory on an override; null on a policy decision.
-                    x-parser-schema-id: <anonymous-schema-69>
+                    x-parser-schema-id: <anonymous-schema-87>
                   decided_at:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-70>
-                x-parser-schema-id: <anonymous-schema-59>
-            x-parser-schema-id: <anonymous-schema-58>
+                    x-parser-schema-id: <anonymous-schema-88>
+                x-parser-schema-id: <anonymous-schema-77>
+            x-parser-schema-id: <anonymous-schema-76>
         x-parser-schema-id: DispositionDecidedEvent
       examples:
         - name: decided
@@ -3790,30 +4571,30 @@ components:
                 properties:
                   receipt_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-73>
+                    x-parser-schema-id: <anonymous-schema-91>
                   line_no:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-74>
+                    x-parser-schema-id: <anonymous-schema-92>
                   sku:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-75>
+                    x-parser-schema-id: <anonymous-schema-93>
                   quantity:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-76>
+                    x-parser-schema-id: <anonymous-schema-94>
                   condition:
                     type: string
                     const: Good
                     description: >-
                       inbound-receiving's ReceiptLineReceived carries this
                       field; a staged return line is always Good.
-                    x-parser-schema-id: <anonymous-schema-77>
+                    x-parser-schema-id: <anonymous-schema-95>
                   received_at:
                     type: string
                     format: date-time
                     description: When the line arrived on the receipt.
-                    x-parser-schema-id: <anonymous-schema-78>
+                    x-parser-schema-id: <anonymous-schema-96>
                   rma_id:
                     type: string
                     nullable: true
@@ -3821,18 +4602,18 @@ components:
                       The RMA the line was authorized against; null when the
                       line is UNEXPECTED (a parcel line with no RMA that was
                       still inspected and restocked).
-                    x-parser-schema-id: <anonymous-schema-79>
+                    x-parser-schema-id: <anonymous-schema-97>
                   disposition_id:
                     type: string
                     description: >-
                       The RESTOCK disposition this staging belongs to; the
                       idempotency key downstream.
-                    x-parser-schema-id: <anonymous-schema-80>
+                    x-parser-schema-id: <anonymous-schema-98>
                   site_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-81>
-                x-parser-schema-id: <anonymous-schema-72>
-            x-parser-schema-id: <anonymous-schema-71>
+                    x-parser-schema-id: <anonymous-schema-99>
+                x-parser-schema-id: <anonymous-schema-90>
+            x-parser-schema-id: <anonymous-schema-89>
         x-parser-schema-id: ReturnLineStagedEvent
       examples:
         - name: staged
@@ -4120,6 +4901,246 @@ components:
               rejection_code: LINE_NOT_MANIFESTED
               rejected_at: '2026-10-21T09:31:00Z'
       messageId: returns-processing-ReturnAuthorizationRejectedAnalytics
+    ReturnAuthorizationReceivedAnalytics:
+      name: ReturnAuthorizationReceived
+      title: Return authorization received (analytics twin)
+      summary: The analytics-stream twin of ReturnAuthorizationReceived (ADR 0007).
+      description: >-
+        Same `type`, `id`, `subject`, key and payload as the integration
+        message; `dataschema` =
+        `urn:warehouse:returns-processing:analytics:ReturnAuthorizationReceived:v1`.
+        Consumed only by cmd/returns-projector, which ignores it.
+      contentType: application/cloudevents+json
+      tags:
+        - name: analytics
+      payload:
+        allOf:
+          - type: object
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                format: uuid
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                description: The aggregate instance id (rmaId
+                receiptId or dispositionId for this service's events).: null
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                x-parser-schema-id: <anonymous-schema-8>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            properties:
+              data:
+                type: object
+                required:
+                  - rma_id
+                  - order_id
+                  - line_no
+                  - sku
+                  - quantity
+                  - site_id
+                  - received_at
+                properties:
+                  rma_id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-31>
+                  order_id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-32>
+                  line_no:
+                    type: integer
+                    minimum: 1
+                    x-parser-schema-id: <anonymous-schema-33>
+                  sku:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-34>
+                  quantity:
+                    type: integer
+                    minimum: 1
+                    x-parser-schema-id: <anonymous-schema-35>
+                  site_id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-36>
+                  received_at:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-37>
+                x-parser-schema-id: <anonymous-schema-30>
+            x-parser-schema-id: <anonymous-schema-29>
+        x-parser-schema-id: ReturnAuthorizationReceivedEvent
+      examples:
+        - name: received
+          summary: The analytics twin of the received example above.
+          payload:
+            specversion: '1.0'
+            id: 2d4f6a8c-0e1b-4d3a-9c5e-7f8a9b0c1d2e
+            source: /warehouse/returns-processing
+            type: >-
+              com.warehouse.wms.returns-processing.returnauthorization.ReturnAuthorizationReceived
+            subject: rma-6f7a8b9c-0d1e-4f2a-9b3c-4d5e6f7a8b90
+            time: '2026-10-22T10:00:00Z'
+            datacontenttype: application/json
+            dataschema: >-
+              urn:warehouse:returns-processing:analytics:ReturnAuthorizationReceived:v1
+            data:
+              rma_id: rma-6f7a8b9c-0d1e-4f2a-9b3c-4d5e6f7a8b90
+              order_id: ord-7c9e2f1a
+              line_no: 2
+              sku: SKU-2
+              quantity: 1
+              site_id: site-1
+              received_at: '2026-10-22T10:00:00Z'
+      messageId: returns-processing-ReturnAuthorizationReceivedAnalytics
+    ReturnAuthorizationClosedAnalytics:
+      name: ReturnAuthorizationClosed
+      title: Return authorization closed (analytics twin)
+      summary: The analytics-stream twin of ReturnAuthorizationClosed (ADR 0007).
+      description: >-
+        Same `type`, `id`, `subject`, key and payload as the integration
+        message; `dataschema` =
+        `urn:warehouse:returns-processing:analytics:ReturnAuthorizationClosed:v1`.
+        Consumed only by cmd/returns-projector, which ignores it.
+      contentType: application/cloudevents+json
+      tags:
+        - name: analytics
+      payload:
+        allOf:
+          - type: object
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                format: uuid
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                description: The aggregate instance id (rmaId
+                receiptId or dispositionId for this service's events).: null
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                x-parser-schema-id: <anonymous-schema-8>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            properties:
+              data:
+                type: object
+                required:
+                  - rma_id
+                  - order_id
+                  - line_no
+                  - sku
+                  - quantity
+                  - site_id
+                  - closed_at
+                properties:
+                  rma_id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-40>
+                  order_id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-41>
+                  line_no:
+                    type: integer
+                    minimum: 1
+                    x-parser-schema-id: <anonymous-schema-42>
+                  sku:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-43>
+                  quantity:
+                    type: integer
+                    minimum: 1
+                    x-parser-schema-id: <anonymous-schema-44>
+                  site_id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-45>
+                  closed_at:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-46>
+                x-parser-schema-id: <anonymous-schema-39>
+            x-parser-schema-id: <anonymous-schema-38>
+        x-parser-schema-id: ReturnAuthorizationClosedEvent
+      examples:
+        - name: closed
+          summary: The analytics twin of the closed example above.
+          payload:
+            specversion: '1.0'
+            id: 3e5a7b9d-1f2c-4e4b-8d6f-8a9b0c1d2e3f
+            source: /warehouse/returns-processing
+            type: >-
+              com.warehouse.wms.returns-processing.returnauthorization.ReturnAuthorizationClosed
+            subject: rma-6f7a8b9c-0d1e-4f2a-9b3c-4d5e6f7a8b90
+            time: '2026-10-22T10:07:00Z'
+            datacontenttype: application/json
+            dataschema: >-
+              urn:warehouse:returns-processing:analytics:ReturnAuthorizationClosed:v1
+            data:
+              rma_id: rma-6f7a8b9c-0d1e-4f2a-9b3c-4d5e6f7a8b90
+              order_id: ord-7c9e2f1a
+              line_no: 2
+              sku: SKU-2
+              quantity: 1
+              site_id: site-1
+              closed_at: '2026-10-22T10:07:00Z'
+      messageId: returns-processing-ReturnAuthorizationClosedAnalytics
     ReturnReceiptOpenedAnalytics:
       name: ReturnReceiptOpened
       title: Return receipt opened (analytics twin)
@@ -4191,21 +5212,21 @@ components:
                 properties:
                   receipt_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-31>
+                    x-parser-schema-id: <anonymous-schema-49>
                   rma_id:
                     type: string
                     nullable: true
                     description: >-
                       The RMA the parcel was opened against; null when the whole
                       parcel is unexpected.
-                    x-parser-schema-id: <anonymous-schema-32>
+                    x-parser-schema-id: <anonymous-schema-50>
                   site_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-33>
+                    x-parser-schema-id: <anonymous-schema-51>
                   opened_at:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-34>
+                    x-parser-schema-id: <anonymous-schema-52>
                   lines:
                     type: array
                     minItems: 1
@@ -4220,25 +5241,25 @@ components:
                         line_no:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-36>
+                          x-parser-schema-id: <anonymous-schema-54>
                         sku:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-37>
+                          x-parser-schema-id: <anonymous-schema-55>
                         quantity:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-38>
+                          x-parser-schema-id: <anonymous-schema-56>
                         rma_id:
                           type: string
                           nullable: true
                           description: >-
                             The RMA this line matches; null means the line is
                             UNEXPECTED.
-                          x-parser-schema-id: <anonymous-schema-39>
+                          x-parser-schema-id: <anonymous-schema-57>
                       x-parser-schema-id: ReceiptLineData
-                    x-parser-schema-id: <anonymous-schema-35>
-                x-parser-schema-id: <anonymous-schema-30>
-            x-parser-schema-id: <anonymous-schema-29>
+                    x-parser-schema-id: <anonymous-schema-53>
+                x-parser-schema-id: <anonymous-schema-48>
+            x-parser-schema-id: <anonymous-schema-47>
         x-parser-schema-id: ReturnReceiptOpenedEvent
       examples:
         - name: opened
@@ -4340,21 +5361,21 @@ components:
                 properties:
                   receipt_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-42>
+                    x-parser-schema-id: <anonymous-schema-60>
                   line_no:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-43>
+                    x-parser-schema-id: <anonymous-schema-61>
                   sku:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-44>
+                    x-parser-schema-id: <anonymous-schema-62>
                   quantity:
                     type: integer
                     minimum: 1
                     description: >-
                       The inspected quantity; never more than the received
                       quantity of the line.
-                    x-parser-schema-id: <anonymous-schema-45>
+                    x-parser-schema-id: <anonymous-schema-63>
                   grade:
                     type: string
                     enum:
@@ -4362,24 +5383,24 @@ components:
                       - B
                       - C
                       - SCRAP
-                    x-parser-schema-id: <anonymous-schema-46>
+                    x-parser-schema-id: <anonymous-schema-64>
                   reason_codes:
                     type: array
                     nullable: true
                     items:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-48>
+                      x-parser-schema-id: <anonymous-schema-66>
                     description: >-
                       Why the grade; e.g. CUSTOMER_DAMAGE, OPENED_BOX,
                       MISSING_PARTS. null when the inspection request sent no
                       reasonCodes.
-                    x-parser-schema-id: <anonymous-schema-47>
+                    x-parser-schema-id: <anonymous-schema-65>
                   inspected_at:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-49>
-                x-parser-schema-id: <anonymous-schema-41>
-            x-parser-schema-id: <anonymous-schema-40>
+                    x-parser-schema-id: <anonymous-schema-67>
+                x-parser-schema-id: <anonymous-schema-59>
+            x-parser-schema-id: <anonymous-schema-58>
         x-parser-schema-id: ReturnLineInspectedEvent
       examples:
         - name: inspected
@@ -4476,27 +5497,27 @@ components:
                 properties:
                   receipt_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-52>
+                    x-parser-schema-id: <anonymous-schema-70>
                   line_no:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-53>
+                    x-parser-schema-id: <anonymous-schema-71>
                   sku:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-54>
+                    x-parser-schema-id: <anonymous-schema-72>
                   quantity:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-55>
+                    x-parser-schema-id: <anonymous-schema-73>
                   site_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-56>
+                    x-parser-schema-id: <anonymous-schema-74>
                   received_at:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-57>
-                x-parser-schema-id: <anonymous-schema-51>
-            x-parser-schema-id: <anonymous-schema-50>
+                    x-parser-schema-id: <anonymous-schema-75>
+                x-parser-schema-id: <anonymous-schema-69>
+            x-parser-schema-id: <anonymous-schema-68>
         x-parser-schema-id: UnexpectedReturnReceivedEvent
       examples:
         - name: unexpected
@@ -4597,21 +5618,21 @@ components:
                 properties:
                   disposition_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-60>
+                    x-parser-schema-id: <anonymous-schema-78>
                   receipt_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-61>
+                    x-parser-schema-id: <anonymous-schema-79>
                   line_no:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-62>
+                    x-parser-schema-id: <anonymous-schema-80>
                   sku:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-63>
+                    x-parser-schema-id: <anonymous-schema-81>
                   quantity:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-64>
+                    x-parser-schema-id: <anonymous-schema-82>
                   grade:
                     type: string
                     enum:
@@ -4619,7 +5640,7 @@ components:
                       - B
                       - C
                       - SCRAP
-                    x-parser-schema-id: <anonymous-schema-65>
+                    x-parser-schema-id: <anonymous-schema-83>
                   outcome:
                     type: string
                     enum:
@@ -4628,29 +5649,29 @@ components:
                       - LIQUIDATE
                       - DISPOSE
                       - RTV
-                    x-parser-schema-id: <anonymous-schema-66>
+                    x-parser-schema-id: <anonymous-schema-84>
                   policy_version:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-67>
+                    x-parser-schema-id: <anonymous-schema-85>
                   supersedes:
                     type: string
                     nullable: true
                     description: >-
                       The disposition this override supersedes; null on a policy
                       decision.
-                    x-parser-schema-id: <anonymous-schema-68>
+                    x-parser-schema-id: <anonymous-schema-86>
                   reason:
                     type: string
                     nullable: true
                     description: Mandatory on an override; null on a policy decision.
-                    x-parser-schema-id: <anonymous-schema-69>
+                    x-parser-schema-id: <anonymous-schema-87>
                   decided_at:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-70>
-                x-parser-schema-id: <anonymous-schema-59>
-            x-parser-schema-id: <anonymous-schema-58>
+                    x-parser-schema-id: <anonymous-schema-88>
+                x-parser-schema-id: <anonymous-schema-77>
+            x-parser-schema-id: <anonymous-schema-76>
         x-parser-schema-id: DispositionDecidedEvent
       examples:
         - name: decided
@@ -4753,30 +5774,30 @@ components:
                 properties:
                   receipt_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-73>
+                    x-parser-schema-id: <anonymous-schema-91>
                   line_no:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-74>
+                    x-parser-schema-id: <anonymous-schema-92>
                   sku:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-75>
+                    x-parser-schema-id: <anonymous-schema-93>
                   quantity:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-76>
+                    x-parser-schema-id: <anonymous-schema-94>
                   condition:
                     type: string
                     const: Good
                     description: >-
                       inbound-receiving's ReceiptLineReceived carries this
                       field; a staged return line is always Good.
-                    x-parser-schema-id: <anonymous-schema-77>
+                    x-parser-schema-id: <anonymous-schema-95>
                   received_at:
                     type: string
                     format: date-time
                     description: When the line arrived on the receipt.
-                    x-parser-schema-id: <anonymous-schema-78>
+                    x-parser-schema-id: <anonymous-schema-96>
                   rma_id:
                     type: string
                     nullable: true
@@ -4784,18 +5805,18 @@ components:
                       The RMA the line was authorized against; null when the
                       line is UNEXPECTED (a parcel line with no RMA that was
                       still inspected and restocked).
-                    x-parser-schema-id: <anonymous-schema-79>
+                    x-parser-schema-id: <anonymous-schema-97>
                   disposition_id:
                     type: string
                     description: >-
                       The RESTOCK disposition this staging belongs to; the
                       idempotency key downstream.
-                    x-parser-schema-id: <anonymous-schema-80>
+                    x-parser-schema-id: <anonymous-schema-98>
                   site_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-81>
-                x-parser-schema-id: <anonymous-schema-72>
-            x-parser-schema-id: <anonymous-schema-71>
+                    x-parser-schema-id: <anonymous-schema-99>
+                x-parser-schema-id: <anonymous-schema-90>
+            x-parser-schema-id: <anonymous-schema-89>
         x-parser-schema-id: ReturnLineStagedEvent
       examples:
         - name: staged
@@ -4901,38 +5922,38 @@ components:
                 properties:
                   sku:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-84>
+                    x-parser-schema-id: <anonymous-schema-102>
                   handling_tags:
                     type: array
                     items:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-86>
+                      x-parser-schema-id: <anonymous-schema-104>
                     description: >-
                       e.g. Hazmat, TemperatureSensitive; empty for an untagged
                       SKU.
-                    x-parser-schema-id: <anonymous-schema-85>
+                    x-parser-schema-id: <anonymous-schema-103>
                   temperature_class:
                     type: string
                     description: Ambient, Chilled, Frozen or the producer's empty default.
-                    x-parser-schema-id: <anonymous-schema-87>
+                    x-parser-schema-id: <anonymous-schema-105>
                   dot_hazard_class:
                     type: integer
                     minimum: 0
                     description: The DOT hazard class; 0 means the SKU carries no rating.
-                    x-parser-schema-id: <anonymous-schema-88>
+                    x-parser-schema-id: <anonymous-schema-106>
                   classification_source:
                     type: string
                     description: native or imported.
-                    x-parser-schema-id: <anonymous-schema-89>
+                    x-parser-schema-id: <anonymous-schema-107>
                   version:
                     type: integer
                     minimum: 1
                     description: >-
                       Per-SKU monotonically increasing; apply only when greater
                       than the stored one.
-                    x-parser-schema-id: <anonymous-schema-90>
-                x-parser-schema-id: <anonymous-schema-83>
-            x-parser-schema-id: <anonymous-schema-82>
+                    x-parser-schema-id: <anonymous-schema-108>
+                x-parser-schema-id: <anonymous-schema-101>
+            x-parser-schema-id: <anonymous-schema-100>
         x-parser-schema-id: ProductClassifiedEvent
       examples:
         - name: hazmatFrozen
@@ -5027,11 +6048,11 @@ components:
                 properties:
                   order_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-93>
+                    x-parser-schema-id: <anonymous-schema-111>
                   promise_date:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-94>
+                    x-parser-schema-id: <anonymous-schema-112>
                   lines:
                     type: array
                     minItems: 1
@@ -5048,23 +6069,23 @@ components:
                         line_no:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-96>
+                          x-parser-schema-id: <anonymous-schema-114>
                         sku:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-97>
+                          x-parser-schema-id: <anonymous-schema-115>
                         path_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-98>
+                          x-parser-schema-id: <anonymous-schema-116>
                         gift_wrap:
                           type: boolean
-                          x-parser-schema-id: <anonymous-schema-99>
+                          x-parser-schema-id: <anonymous-schema-117>
                         fulfillment_class:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-100>
+                          x-parser-schema-id: <anonymous-schema-118>
                       x-parser-schema-id: AllocatedLine
-                    x-parser-schema-id: <anonymous-schema-95>
-                x-parser-schema-id: <anonymous-schema-92>
-            x-parser-schema-id: <anonymous-schema-91>
+                    x-parser-schema-id: <anonymous-schema-113>
+                x-parser-schema-id: <anonymous-schema-110>
+            x-parser-schema-id: <anonymous-schema-109>
         x-parser-schema-id: OrderAllocatedEvent
       examples:
         - name: allocated
@@ -5166,11 +6187,11 @@ components:
                 properties:
                   order_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-103>
+                    x-parser-schema-id: <anonymous-schema-121>
                   promise_date:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-104>
+                    x-parser-schema-id: <anonymous-schema-122>
                   lines:
                     type: array
                     minItems: 1
@@ -5190,23 +6211,23 @@ components:
                         line_no:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-96>
+                          x-parser-schema-id: <anonymous-schema-114>
                         sku:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-97>
+                          x-parser-schema-id: <anonymous-schema-115>
                         path_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-98>
+                          x-parser-schema-id: <anonymous-schema-116>
                         gift_wrap:
                           type: boolean
-                          x-parser-schema-id: <anonymous-schema-99>
+                          x-parser-schema-id: <anonymous-schema-117>
                         fulfillment_class:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-100>
+                          x-parser-schema-id: <anonymous-schema-118>
                       x-parser-schema-id: AllocatedLine
-                    x-parser-schema-id: <anonymous-schema-105>
-                x-parser-schema-id: <anonymous-schema-102>
-            x-parser-schema-id: <anonymous-schema-101>
+                    x-parser-schema-id: <anonymous-schema-123>
+                x-parser-schema-id: <anonymous-schema-120>
+            x-parser-schema-id: <anonymous-schema-119>
         x-parser-schema-id: OrderPartiallyAllocatedEvent
       examples:
         - name: partiallyAllocated
@@ -5313,13 +6334,13 @@ components:
                 properties:
                   package_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-108>
+                    x-parser-schema-id: <anonymous-schema-126>
                   order_ref:
                     type: string
                     description: The WES work unit id {order_id}-line-{line_no}.
-                    x-parser-schema-id: <anonymous-schema-109>
-                x-parser-schema-id: <anonymous-schema-107>
-            x-parser-schema-id: <anonymous-schema-106>
+                    x-parser-schema-id: <anonymous-schema-127>
+                x-parser-schema-id: <anonymous-schema-125>
+            x-parser-schema-id: <anonymous-schema-124>
         x-parser-schema-id: PackageManifestedEvent
       examples:
         - name: manifested
@@ -5573,6 +6594,176 @@ components:
               x-parser-schema-id: <anonymous-schema-21>
           x-parser-schema-id: <anonymous-schema-20>
       x-parser-schema-id: ReturnAuthorizationRejectedEvent
+    ReturnAuthorizationReceivedEvent:
+      allOf:
+        - type: object
+          required:
+            - specversion
+            - id
+            - source
+            - type
+            - subject
+            - time
+            - datacontenttype
+            - dataschema
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-1>
+            id:
+              type: string
+              format: uuid
+              x-parser-schema-id: <anonymous-schema-2>
+            source:
+              type: string
+              x-parser-schema-id: <anonymous-schema-3>
+            type:
+              type: string
+              x-parser-schema-id: <anonymous-schema-4>
+            subject:
+              type: string
+              description: The aggregate instance id (rmaId
+              receiptId or dispositionId for this service's events).: null
+              x-parser-schema-id: <anonymous-schema-5>
+            time:
+              type: string
+              format: date-time
+              x-parser-schema-id: <anonymous-schema-6>
+            datacontenttype:
+              type: string
+              const: application/json
+              x-parser-schema-id: <anonymous-schema-7>
+            dataschema:
+              type: string
+              x-parser-schema-id: <anonymous-schema-8>
+          x-parser-schema-id: CloudEventEnvelope
+        - type: object
+          properties:
+            data:
+              type: object
+              required:
+                - rma_id
+                - order_id
+                - line_no
+                - sku
+                - quantity
+                - site_id
+                - received_at
+              properties:
+                rma_id:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-31>
+                order_id:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-32>
+                line_no:
+                  type: integer
+                  minimum: 1
+                  x-parser-schema-id: <anonymous-schema-33>
+                sku:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-34>
+                quantity:
+                  type: integer
+                  minimum: 1
+                  x-parser-schema-id: <anonymous-schema-35>
+                site_id:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-36>
+                received_at:
+                  type: string
+                  format: date-time
+                  x-parser-schema-id: <anonymous-schema-37>
+              x-parser-schema-id: <anonymous-schema-30>
+          x-parser-schema-id: <anonymous-schema-29>
+      x-parser-schema-id: ReturnAuthorizationReceivedEvent
+    ReturnAuthorizationClosedEvent:
+      allOf:
+        - type: object
+          required:
+            - specversion
+            - id
+            - source
+            - type
+            - subject
+            - time
+            - datacontenttype
+            - dataschema
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-1>
+            id:
+              type: string
+              format: uuid
+              x-parser-schema-id: <anonymous-schema-2>
+            source:
+              type: string
+              x-parser-schema-id: <anonymous-schema-3>
+            type:
+              type: string
+              x-parser-schema-id: <anonymous-schema-4>
+            subject:
+              type: string
+              description: The aggregate instance id (rmaId
+              receiptId or dispositionId for this service's events).: null
+              x-parser-schema-id: <anonymous-schema-5>
+            time:
+              type: string
+              format: date-time
+              x-parser-schema-id: <anonymous-schema-6>
+            datacontenttype:
+              type: string
+              const: application/json
+              x-parser-schema-id: <anonymous-schema-7>
+            dataschema:
+              type: string
+              x-parser-schema-id: <anonymous-schema-8>
+          x-parser-schema-id: CloudEventEnvelope
+        - type: object
+          properties:
+            data:
+              type: object
+              required:
+                - rma_id
+                - order_id
+                - line_no
+                - sku
+                - quantity
+                - site_id
+                - closed_at
+              properties:
+                rma_id:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-40>
+                order_id:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-41>
+                line_no:
+                  type: integer
+                  minimum: 1
+                  x-parser-schema-id: <anonymous-schema-42>
+                sku:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-43>
+                quantity:
+                  type: integer
+                  minimum: 1
+                  x-parser-schema-id: <anonymous-schema-44>
+                site_id:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-45>
+                closed_at:
+                  type: string
+                  format: date-time
+                  x-parser-schema-id: <anonymous-schema-46>
+              x-parser-schema-id: <anonymous-schema-39>
+          x-parser-schema-id: <anonymous-schema-38>
+      x-parser-schema-id: ReturnAuthorizationClosedEvent
     ReceiptLineData:
       type: object
       required:
@@ -5584,19 +6775,19 @@ components:
         line_no:
           type: integer
           minimum: 1
-          x-parser-schema-id: <anonymous-schema-36>
+          x-parser-schema-id: <anonymous-schema-54>
         sku:
           type: string
-          x-parser-schema-id: <anonymous-schema-37>
+          x-parser-schema-id: <anonymous-schema-55>
         quantity:
           type: integer
           minimum: 1
-          x-parser-schema-id: <anonymous-schema-38>
+          x-parser-schema-id: <anonymous-schema-56>
         rma_id:
           type: string
           nullable: true
           description: The RMA this line matches; null means the line is UNEXPECTED.
-          x-parser-schema-id: <anonymous-schema-39>
+          x-parser-schema-id: <anonymous-schema-57>
       x-parser-schema-id: ReceiptLineData
     ReturnReceiptOpenedEvent:
       allOf:
@@ -5656,21 +6847,21 @@ components:
               properties:
                 receipt_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-31>
+                  x-parser-schema-id: <anonymous-schema-49>
                 rma_id:
                   type: string
                   nullable: true
                   description: >-
                     The RMA the parcel was opened against; null when the whole
                     parcel is unexpected.
-                  x-parser-schema-id: <anonymous-schema-32>
+                  x-parser-schema-id: <anonymous-schema-50>
                 site_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-33>
+                  x-parser-schema-id: <anonymous-schema-51>
                 opened_at:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-34>
+                  x-parser-schema-id: <anonymous-schema-52>
                 lines:
                   type: array
                   minItems: 1
@@ -5685,25 +6876,25 @@ components:
                       line_no:
                         type: integer
                         minimum: 1
-                        x-parser-schema-id: <anonymous-schema-36>
+                        x-parser-schema-id: <anonymous-schema-54>
                       sku:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-37>
+                        x-parser-schema-id: <anonymous-schema-55>
                       quantity:
                         type: integer
                         minimum: 1
-                        x-parser-schema-id: <anonymous-schema-38>
+                        x-parser-schema-id: <anonymous-schema-56>
                       rma_id:
                         type: string
                         nullable: true
                         description: >-
                           The RMA this line matches; null means the line is
                           UNEXPECTED.
-                        x-parser-schema-id: <anonymous-schema-39>
+                        x-parser-schema-id: <anonymous-schema-57>
                     x-parser-schema-id: ReceiptLineData
-                  x-parser-schema-id: <anonymous-schema-35>
-              x-parser-schema-id: <anonymous-schema-30>
-          x-parser-schema-id: <anonymous-schema-29>
+                  x-parser-schema-id: <anonymous-schema-53>
+              x-parser-schema-id: <anonymous-schema-48>
+          x-parser-schema-id: <anonymous-schema-47>
       x-parser-schema-id: ReturnReceiptOpenedEvent
     ReturnLineInspectedEvent:
       allOf:
@@ -5765,21 +6956,21 @@ components:
               properties:
                 receipt_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-42>
+                  x-parser-schema-id: <anonymous-schema-60>
                 line_no:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-43>
+                  x-parser-schema-id: <anonymous-schema-61>
                 sku:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-44>
+                  x-parser-schema-id: <anonymous-schema-62>
                 quantity:
                   type: integer
                   minimum: 1
                   description: >-
                     The inspected quantity; never more than the received
                     quantity of the line.
-                  x-parser-schema-id: <anonymous-schema-45>
+                  x-parser-schema-id: <anonymous-schema-63>
                 grade:
                   type: string
                   enum:
@@ -5787,24 +6978,24 @@ components:
                     - B
                     - C
                     - SCRAP
-                  x-parser-schema-id: <anonymous-schema-46>
+                  x-parser-schema-id: <anonymous-schema-64>
                 reason_codes:
                   type: array
                   nullable: true
                   items:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-48>
+                    x-parser-schema-id: <anonymous-schema-66>
                   description: >-
                     Why the grade; e.g. CUSTOMER_DAMAGE, OPENED_BOX,
                     MISSING_PARTS. null when the inspection request sent no
                     reasonCodes.
-                  x-parser-schema-id: <anonymous-schema-47>
+                  x-parser-schema-id: <anonymous-schema-65>
                 inspected_at:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-49>
-              x-parser-schema-id: <anonymous-schema-41>
-          x-parser-schema-id: <anonymous-schema-40>
+                  x-parser-schema-id: <anonymous-schema-67>
+              x-parser-schema-id: <anonymous-schema-59>
+          x-parser-schema-id: <anonymous-schema-58>
       x-parser-schema-id: ReturnLineInspectedEvent
     UnexpectedReturnReceivedEvent:
       allOf:
@@ -5865,27 +7056,27 @@ components:
               properties:
                 receipt_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-52>
+                  x-parser-schema-id: <anonymous-schema-70>
                 line_no:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-53>
+                  x-parser-schema-id: <anonymous-schema-71>
                 sku:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-54>
+                  x-parser-schema-id: <anonymous-schema-72>
                 quantity:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-55>
+                  x-parser-schema-id: <anonymous-schema-73>
                 site_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-56>
+                  x-parser-schema-id: <anonymous-schema-74>
                 received_at:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-57>
-              x-parser-schema-id: <anonymous-schema-51>
-          x-parser-schema-id: <anonymous-schema-50>
+                  x-parser-schema-id: <anonymous-schema-75>
+              x-parser-schema-id: <anonymous-schema-69>
+          x-parser-schema-id: <anonymous-schema-68>
       x-parser-schema-id: UnexpectedReturnReceivedEvent
     DispositionDecidedEvent:
       allOf:
@@ -5951,21 +7142,21 @@ components:
               properties:
                 disposition_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-60>
+                  x-parser-schema-id: <anonymous-schema-78>
                 receipt_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-61>
+                  x-parser-schema-id: <anonymous-schema-79>
                 line_no:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-62>
+                  x-parser-schema-id: <anonymous-schema-80>
                 sku:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-63>
+                  x-parser-schema-id: <anonymous-schema-81>
                 quantity:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-64>
+                  x-parser-schema-id: <anonymous-schema-82>
                 grade:
                   type: string
                   enum:
@@ -5973,7 +7164,7 @@ components:
                     - B
                     - C
                     - SCRAP
-                  x-parser-schema-id: <anonymous-schema-65>
+                  x-parser-schema-id: <anonymous-schema-83>
                 outcome:
                   type: string
                   enum:
@@ -5982,29 +7173,29 @@ components:
                     - LIQUIDATE
                     - DISPOSE
                     - RTV
-                  x-parser-schema-id: <anonymous-schema-66>
+                  x-parser-schema-id: <anonymous-schema-84>
                 policy_version:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-67>
+                  x-parser-schema-id: <anonymous-schema-85>
                 supersedes:
                   type: string
                   nullable: true
                   description: >-
                     The disposition this override supersedes; null on a policy
                     decision.
-                  x-parser-schema-id: <anonymous-schema-68>
+                  x-parser-schema-id: <anonymous-schema-86>
                 reason:
                   type: string
                   nullable: true
                   description: Mandatory on an override; null on a policy decision.
-                  x-parser-schema-id: <anonymous-schema-69>
+                  x-parser-schema-id: <anonymous-schema-87>
                 decided_at:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-70>
-              x-parser-schema-id: <anonymous-schema-59>
-          x-parser-schema-id: <anonymous-schema-58>
+                  x-parser-schema-id: <anonymous-schema-88>
+              x-parser-schema-id: <anonymous-schema-77>
+          x-parser-schema-id: <anonymous-schema-76>
       x-parser-schema-id: DispositionDecidedEvent
     ReturnLineStagedEvent:
       allOf:
@@ -6068,30 +7259,30 @@ components:
               properties:
                 receipt_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-73>
+                  x-parser-schema-id: <anonymous-schema-91>
                 line_no:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-74>
+                  x-parser-schema-id: <anonymous-schema-92>
                 sku:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-75>
+                  x-parser-schema-id: <anonymous-schema-93>
                 quantity:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-76>
+                  x-parser-schema-id: <anonymous-schema-94>
                 condition:
                   type: string
                   const: Good
                   description: >-
                     inbound-receiving's ReceiptLineReceived carries this field;
                     a staged return line is always Good.
-                  x-parser-schema-id: <anonymous-schema-77>
+                  x-parser-schema-id: <anonymous-schema-95>
                 received_at:
                   type: string
                   format: date-time
                   description: When the line arrived on the receipt.
-                  x-parser-schema-id: <anonymous-schema-78>
+                  x-parser-schema-id: <anonymous-schema-96>
                 rma_id:
                   type: string
                   nullable: true
@@ -6099,18 +7290,18 @@ components:
                     The RMA the line was authorized against; null when the line
                     is UNEXPECTED (a parcel line with no RMA that was still
                     inspected and restocked).
-                  x-parser-schema-id: <anonymous-schema-79>
+                  x-parser-schema-id: <anonymous-schema-97>
                 disposition_id:
                   type: string
                   description: >-
                     The RESTOCK disposition this staging belongs to; the
                     idempotency key downstream.
-                  x-parser-schema-id: <anonymous-schema-80>
+                  x-parser-schema-id: <anonymous-schema-98>
                 site_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-81>
-              x-parser-schema-id: <anonymous-schema-72>
-          x-parser-schema-id: <anonymous-schema-71>
+                  x-parser-schema-id: <anonymous-schema-99>
+              x-parser-schema-id: <anonymous-schema-90>
+          x-parser-schema-id: <anonymous-schema-89>
       x-parser-schema-id: ReturnLineStagedEvent
     ProductClassifiedEvent:
       allOf:
@@ -6171,38 +7362,38 @@ components:
               properties:
                 sku:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-84>
+                  x-parser-schema-id: <anonymous-schema-102>
                 handling_tags:
                   type: array
                   items:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-86>
+                    x-parser-schema-id: <anonymous-schema-104>
                   description: >-
                     e.g. Hazmat, TemperatureSensitive; empty for an untagged
                     SKU.
-                  x-parser-schema-id: <anonymous-schema-85>
+                  x-parser-schema-id: <anonymous-schema-103>
                 temperature_class:
                   type: string
                   description: Ambient, Chilled, Frozen or the producer's empty default.
-                  x-parser-schema-id: <anonymous-schema-87>
+                  x-parser-schema-id: <anonymous-schema-105>
                 dot_hazard_class:
                   type: integer
                   minimum: 0
                   description: The DOT hazard class; 0 means the SKU carries no rating.
-                  x-parser-schema-id: <anonymous-schema-88>
+                  x-parser-schema-id: <anonymous-schema-106>
                 classification_source:
                   type: string
                   description: native or imported.
-                  x-parser-schema-id: <anonymous-schema-89>
+                  x-parser-schema-id: <anonymous-schema-107>
                 version:
                   type: integer
                   minimum: 1
                   description: >-
                     Per-SKU monotonically increasing; apply only when greater
                     than the stored one.
-                  x-parser-schema-id: <anonymous-schema-90>
-              x-parser-schema-id: <anonymous-schema-83>
-          x-parser-schema-id: <anonymous-schema-82>
+                  x-parser-schema-id: <anonymous-schema-108>
+              x-parser-schema-id: <anonymous-schema-101>
+          x-parser-schema-id: <anonymous-schema-100>
       x-parser-schema-id: ProductClassifiedEvent
     AllocatedLine:
       type: object
@@ -6217,19 +7408,19 @@ components:
         line_no:
           type: integer
           minimum: 1
-          x-parser-schema-id: <anonymous-schema-96>
+          x-parser-schema-id: <anonymous-schema-114>
         sku:
           type: string
-          x-parser-schema-id: <anonymous-schema-97>
+          x-parser-schema-id: <anonymous-schema-115>
         path_id:
           type: string
-          x-parser-schema-id: <anonymous-schema-98>
+          x-parser-schema-id: <anonymous-schema-116>
         gift_wrap:
           type: boolean
-          x-parser-schema-id: <anonymous-schema-99>
+          x-parser-schema-id: <anonymous-schema-117>
         fulfillment_class:
           type: string
-          x-parser-schema-id: <anonymous-schema-100>
+          x-parser-schema-id: <anonymous-schema-118>
       x-parser-schema-id: AllocatedLine
     OrderAllocatedEvent:
       allOf:
@@ -6287,11 +7478,11 @@ components:
               properties:
                 order_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-93>
+                  x-parser-schema-id: <anonymous-schema-111>
                 promise_date:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-94>
+                  x-parser-schema-id: <anonymous-schema-112>
                 lines:
                   type: array
                   minItems: 1
@@ -6308,23 +7499,23 @@ components:
                       line_no:
                         type: integer
                         minimum: 1
-                        x-parser-schema-id: <anonymous-schema-96>
+                        x-parser-schema-id: <anonymous-schema-114>
                       sku:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-97>
+                        x-parser-schema-id: <anonymous-schema-115>
                       path_id:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-98>
+                        x-parser-schema-id: <anonymous-schema-116>
                       gift_wrap:
                         type: boolean
-                        x-parser-schema-id: <anonymous-schema-99>
+                        x-parser-schema-id: <anonymous-schema-117>
                       fulfillment_class:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-100>
+                        x-parser-schema-id: <anonymous-schema-118>
                     x-parser-schema-id: AllocatedLine
-                  x-parser-schema-id: <anonymous-schema-95>
-              x-parser-schema-id: <anonymous-schema-92>
-          x-parser-schema-id: <anonymous-schema-91>
+                  x-parser-schema-id: <anonymous-schema-113>
+              x-parser-schema-id: <anonymous-schema-110>
+          x-parser-schema-id: <anonymous-schema-109>
       x-parser-schema-id: OrderAllocatedEvent
     OrderPartiallyAllocatedEvent:
       allOf:
@@ -6382,11 +7573,11 @@ components:
               properties:
                 order_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-103>
+                  x-parser-schema-id: <anonymous-schema-121>
                 promise_date:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-104>
+                  x-parser-schema-id: <anonymous-schema-122>
                 lines:
                   type: array
                   minItems: 1
@@ -6406,23 +7597,23 @@ components:
                       line_no:
                         type: integer
                         minimum: 1
-                        x-parser-schema-id: <anonymous-schema-96>
+                        x-parser-schema-id: <anonymous-schema-114>
                       sku:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-97>
+                        x-parser-schema-id: <anonymous-schema-115>
                       path_id:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-98>
+                        x-parser-schema-id: <anonymous-schema-116>
                       gift_wrap:
                         type: boolean
-                        x-parser-schema-id: <anonymous-schema-99>
+                        x-parser-schema-id: <anonymous-schema-117>
                       fulfillment_class:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-100>
+                        x-parser-schema-id: <anonymous-schema-118>
                     x-parser-schema-id: AllocatedLine
-                  x-parser-schema-id: <anonymous-schema-105>
-              x-parser-schema-id: <anonymous-schema-102>
-          x-parser-schema-id: <anonymous-schema-101>
+                  x-parser-schema-id: <anonymous-schema-123>
+              x-parser-schema-id: <anonymous-schema-120>
+          x-parser-schema-id: <anonymous-schema-119>
       x-parser-schema-id: OrderPartiallyAllocatedEvent
     PackageManifestedEvent:
       allOf:
@@ -6479,13 +7670,13 @@ components:
               properties:
                 package_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-108>
+                  x-parser-schema-id: <anonymous-schema-126>
                 order_ref:
                   type: string
                   description: The WES work unit id {order_id}-line-{line_no}.
-                  x-parser-schema-id: <anonymous-schema-109>
-              x-parser-schema-id: <anonymous-schema-107>
-          x-parser-schema-id: <anonymous-schema-106>
+                  x-parser-schema-id: <anonymous-schema-127>
+              x-parser-schema-id: <anonymous-schema-125>
+          x-parser-schema-id: <anonymous-schema-124>
       x-parser-schema-id: PackageManifestedEvent
 x-parser-spec-parsed: true
 x-parser-api-version: 3
