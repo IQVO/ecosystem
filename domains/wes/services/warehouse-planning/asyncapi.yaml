@@ -8,142 +8,270 @@ info:
     email: warehouse-planning@iqvo.example.com
   license:
     name: UNLICENSED
-  description: |
+  description: >
     Event catalog for the **warehouse-planning** bounded context (WES
+
     subdomain): *can this warehouse process the demand assigned to it?*
 
+
     **Published (Phase 4).** The `CapacityPlan` aggregate raises four events,
+
     published to `warehouse.warehouse-planning.events` through a
+
     **transactional outbox**: the plan and its already-encoded events are
+
     written in ONE database transaction, and a relay drains them to Kafka
+
     (at-least-once; the CloudEvents `id` is persisted with the outbox row, so
+
     a retry republishes the same `id` -- consumers dedupe on it). Per plan:
+
     `CapacityPlanCreated` on creation; on publication
+
     `CapacityPlanPublished`, plus `CapacityShortageDetected` and
+
     `BottleneckDetected` only when the plan has a shortage. Publishing a plan
+
     supersedes the plan published before it for the same site, location,
+
     path and window (ADR 0024 decision 3): `CapacityPlanSuperseded` of that
+
     OLDER plan is queued first, in the same transaction.
+
     The `ProcessCapacity` aggregate publishes on the same topic and the same
+
     outbox: `ProcessCapacityRegistered` when its first (native) constraint
+
     brings it into being, `ProcessCapacityChanged` when a registration
+
     moves the effective rate (the minimum rate value, the binding
+
     constraint, or both); a registration the effective rate does not notice
+
     raises nothing. ProcessCapacity events are integration-stream only: the
+
     analytics fanout carries plan facts only (ADR 0005).
 
+
     **Published (ADR 0023).** The workload forecast and the shift labour plan
+
     moved here from wes-work-planning. `WorkloadForecastReceived` (entity
+
     `workloadforecast`, key `site_id/path_id`) is raised by every receipt that
+
     changed a forecast; `LabourPlanCommitted` (entity `labourplan`, key
+
     `site_id/shift_id/path_id`) by every commit that changed a labour plan,
+
     carrying every field of the plan (workforce-management keeps a copy and
+
     applies a message only when its `version` is greater than the stored
+
     one); `LabourPlanDriftDetected` (same entity and key) when the heads
+
     workforce-management committed differ from the plan's and the drift is
+
     new. A PUT that changes nothing raises nothing. All three are written to
+
     BOTH topics through the same outbox, with the same payload on each.
 
+
     **Consumed (Phase 3).** `ShiftPlanCommitted` (workforce-management) and
+
     `LocationSlotRegistered`/`LocationSlotDecommissioned` (facility-layout) keep
+
     local ProcessCapacity read models current; this context never makes a
+
     live cross-context call.
 
+
     **Consumed (ADR 0004).** `OrderAllocated` and
+
     `OrderPartiallyAllocated` (order-management, topic
+
     `warehouse.order-management.events`) keep a local expected-demand read
+
     model current under the REQUIRED consumer group `DEMAND_CONSUMER_GROUP`.
+
     Each order is counted once, at its latest promise cutoff, and attributed to
+
     the event's own optional `site_id` (order-management ADR 0050), or to the
+
     configured fallback site (`DEMAND_SITE_ID`) when the event carries none
+
     (ADR 0021). `OrderRepromised` and every other type are ignored.
 
+
     **Consumed (ADR 0017, source switched by ADR 0020).** dock-scheduling's
+
     `DockAppointmentBooked`, `DockAppointmentRescheduled`,
+
     `DockAppointmentCancelled` and `DockAppointmentNoShow` (topic
+
     `warehouse.dock-scheduling.events`, group `DOCK_APPOINTMENT_CONSUMER_GROUP`)
+
     keep a local inbound-demand read model current: a capacity plan carries the
+
     INBOUND dock appointments of its window and the labour the operator-declared
+
     inbound standard attributes to them. Each appointment is attributed to the
+
     `site_id` of its events; the producer's aggregate `version` orders them (a
+
     Cancelled that arrives before its Booked wins). inbound-receiving's
+
     appointment events are NO LONGER consumed, and a deployment that still sets
+
     `INBOUND_DEMAND_CONSUMER_GROUP` is refused at boot. `TaskCompleted`
+
     (fulfillment-execution, topic `warehouse.fulfillment.events`, group
+
     `OBSERVED_CAPACITY_CONSUMER_GROUP`) keeps a local observed-capacity read
+
     model current that feeds an ADVISORY planned-versus-observed variance; it
-    never changes a planned capacity and is attributed to the configured site
-    (`DEMAND_SITE_ID`). Both consumers dead-letter unusable payloads to
+
+    never changes a planned capacity and is attributed to the event's optional
+
+    `site_id`, or to the configured fallback site (`DEMAND_SITE_ID`) when the
+
+    event carries none (ADR 0028). Both consumers dead-letter unusable payloads
+    to
+
     `<topic>.dlq`.
 
+
     **Consumed (ADR 0022).** labor-performance's `LaborStandardDefined` and
+
     `LaborStandardRevised` (topic `warehouse.labor-performance.events`, its
+
     INTEGRATION topic per its ADR 0038; group `LABOR_STANDARD_CONSUMER_GROUP`)
+
     keep a local copy of the engineered labour standards, one record per
+
     `standard_id`. A capacity plan prices each step of its path with the
+
     standard of its task type in force for the plan's site at the window start
+
     (`labour_requirement`, REST and MCP only: no event this service publishes
+
     carries it). Every other type on that topic is ignored, the producer's
+
     analytics topic is never read, and an unusable payload is dead-lettered to
+
     `warehouse.labor-performance.events.dlq`.
 
+
     **Consumed (ADR 0025).** process-path-management's `ProcessFlowDefined`,
+
     `ProcessFlowRevised` and `ProcessFlowRetired` (topic
+
     `warehouse.process-path-management.events`, its INTEGRATION topic; group
+
     `PROCESS_FLOW_CONSUMER_GROUP`) keep a local copy of the process flows, one
+
     row per `flow_id`. Every message is the FULL state of the flow and carries
+
     its `version`; it is applied only when its version is greater than the
+
     stored one, so a redelivery, the producer's startup republish and a
+
     reordered message are harmless. The path capacity resolves a `path_id` from
+
     an ACTIVE flow first (its steps are the stages' `process_type` values in
+
     order) and falls back to the locally declared path; the REST and MCP reads
+
     of a path carry a read-only `source` (`flow` or `local`). Every other type
+
     on that topic is ignored, the producer's analytics topic is never read, and
+
     an unusable payload (an unknown `process_type`, no stages, a bad status or
+
     version) is dead-lettered to `warehouse.process-path-management.events.dlq`.
 
+
     **Analytics stream (ADR 0005).** The same four events are ALSO written to
+
     `warehouse.warehouse-planning.analytics` in the SAME outbox transaction
+
     (two outbox rows per event, one per topic), as CloudEvents 1.0 with the
+
     SAME `type` and the SAME `id` per occurrence but
+
     `dataschema=urn:warehouse:warehouse-planning:analytics:<EventName>:v1`.
+
     The three ADR 0023 events get the same analytics copy, with the
+
     integration payload unchanged; the projector does not project them yet
+
     (it acknowledges and ignores them).
+
     The integration messages are byte-identical to what they were before the
+
     stream existed. The analytics payloads are the integration payloads plus
+
     additive, analytics-only fields: today `binding_constraint` on
+
     `CapacityPlanPublished` (the constraint type -- LABOR, STATION, ... --
+
     binding the bottleneck step; `""` for a plan created before it was
+
     recorded). Only this service's own `planning-projector` consumes it (fixed
+
     consumer group, at-least-once, offsets committed after the projection
+
     committed), into a SEPARATE analytical database that
+
     `planning-reports` serves read-only. Poison messages go to
+
     `warehouse.warehouse-planning.analytics.dlq`.
 
+
     **Envelope (mandatory).** Every message is a CloudEvents 1.0 event in
+
     *structured content mode* (Kafka value = JSON event format) with the Kafka
+
     header `content-type: application/cloudevents+json; charset=UTF-8`.
+
     Optional W3C trace-context headers (`traceparent`, and `tracestate` /
+
     `baggage` when present) carry the trace of the request that wrote the
+
     outbox row (ADR 0014); consumers may extract them, and must not require
+
     them. All of
+
     `specversion` (`1.0`), `id`, `source` (`/warehouse/warehouse-planning`),
+
     `type`, `subject`, `time`, `datacontenttype` (`application/json`) and
+
     `dataschema` are required; the payload sits under `data`. No flat
+
     envelope, no toggle.
 
+
     **Type naming.** `com.warehouse.wes.warehouse-planning.<entity>.<EventName>`
+
     where `<entity>` is the aggregate that raised the event, lowercase, no
+
     separators -- `capacityplan`, `processcapacity`, `workloadforecast` or
+
     `labourplan`. **dataschema** =
+
     `urn:warehouse:warehouse-planning:events:<EventName>:v1`. **subject** and
+
     the Kafka message key = the aggregate's id: the capacity plan id,
+
     `<processType>/<location>/<windowStart>/<windowEnd>` for a
+
     ProcessCapacity, `<site_id>/<path_id>` for a WorkloadForecast, or
+
     `<site_id>/<shift_id>/<path_id>` for a LabourPlan (one aggregate's events
+
     stay ordered on one partition).
+
     A breaking payload change gets a new `.v2` type and dataschema, never a
+
     mutation.
 servers:
   production:
@@ -5414,6 +5542,17 @@ channels:
         (`observed_capacity`, one row per location + process type + minute;
         additive).
 
+        The location is the event's optional `data.site_id` (surrounding space
+        trimmed), or the
+
+        configured fallback site `DEMAND_SITE_ID` when it is absent or blank
+        (ADR 0028, which
+
+        supersedes ADR 0017 decision 3 for completions; rows written before it
+        stay under the
+
+        fallback site and are not rewritten).
+
         It feeds the ADVISORY planned-versus-observed variance
 
         (`GET /capacity-plans/{id}/variance`, `get_capacity_plan_variance`); it
@@ -5549,13 +5688,25 @@ channels:
                         Must equal the CloudEvents `subject`; a mismatch or a
                         blank value is dead-lettered.
                       x-parser-schema-id: <anonymous-schema-230>
+                    site_id:
+                      type: string
+                      description: >-
+                        Optional. The site the task's work was done at
+                        (fulfillment-execution's ADR 0070; omitted when the
+                        producer knows no site). The completion is attributed to
+                        it (surrounding space trimmed); when it is absent, null
+                        or blank the configured fallback `DEMAND_SITE_ID` is
+                        used (ADR 0028). A capacity plan sees the completion
+                        only when its `location` equals this code.
+                      example: WH1
+                      x-parser-schema-id: <anonymous-schema-231>
                     task_type:
                       type: string
                       description: >-
                         The process step (PICK, PACK, ...); upper-cased to form
                         the read model's process_type.
                       example: PICK
-                      x-parser-schema-id: <anonymous-schema-231>
+                      x-parser-schema-id: <anonymous-schema-232>
                     duration_seconds:
                       type: integer
                       format: int64
@@ -5563,7 +5714,7 @@ channels:
                       description: >-
                         Optional; completions without it count as tasks but do
                         not contribute to the mean duration.
-                      x-parser-schema-id: <anonymous-schema-232>
+                      x-parser-schema-id: <anonymous-schema-233>
                   x-parser-schema-id: TaskCompletedData
               x-parser-schema-id: <anonymous-schema-227>
           x-parser-schema-id: TaskCompletedEvent
@@ -5722,7 +5873,7 @@ channels:
                     type:
                       const: >-
                         com.warehouse.wes.labor-performance.standard.LaborStandardDefined
-                      x-parser-schema-id: <anonymous-schema-234>
+                      x-parser-schema-id: <anonymous-schema-235>
                     data:
                       type: object
                       description: >-
@@ -5743,7 +5894,7 @@ channels:
                           description: >-
                             labor-performance's standard id; one row per id in
                             the local copy, the same id again changes nothing.
-                          x-parser-schema-id: <anonymous-schema-235>
+                          x-parser-schema-id: <anonymous-schema-236>
                         task_type:
                           type: string
                           description: >-
@@ -5751,7 +5902,7 @@ channels:
                             SLAM on the producer); it names the plan step of the
                             same process type.
                           example: PACK
-                          x-parser-schema-id: <anonymous-schema-236>
+                          x-parser-schema-id: <anonymous-schema-237>
                         expected_seconds:
                           type: integer
                           format: int64
@@ -5759,7 +5910,7 @@ channels:
                           description: >-
                             Engineered seconds per task; 0 or negative is
                             dead-lettered.
-                          x-parser-schema-id: <anonymous-schema-237>
+                          x-parser-schema-id: <anonymous-schema-238>
                         travel_component_seconds:
                           type: integer
                           format: int64
@@ -5767,7 +5918,7 @@ channels:
                           description: >-
                             Optional part of expected_seconds attributed to
                             travel; stored, not used to price a plan.
-                          x-parser-schema-id: <anonymous-schema-238>
+                          x-parser-schema-id: <anonymous-schema-239>
                         handling_unit:
                           type: string
                           enum:
@@ -5777,21 +5928,21 @@ channels:
                           description: >-
                             Optional; absent = a task-type-only standard, the
                             only kind that prices a plan step.
-                          x-parser-schema-id: <anonymous-schema-239>
+                          x-parser-schema-id: <anonymous-schema-240>
                         site_code:
                           type: string
                           description: >-
                             Optional (labor-performance ADR 0038); a
                             facility-layout site code. Absent = every site.
                           example: SIM1
-                          x-parser-schema-id: <anonymous-schema-240>
+                          x-parser-schema-id: <anonymous-schema-241>
                         effective_from:
                           type: string
                           format: date-time
                           description: When the standard came into force (RFC 3339).
-                          x-parser-schema-id: <anonymous-schema-241>
+                          x-parser-schema-id: <anonymous-schema-242>
                       x-parser-schema-id: LaborStandardData
-                  x-parser-schema-id: <anonymous-schema-233>
+                  x-parser-schema-id: <anonymous-schema-234>
               x-parser-schema-id: LaborStandardDefinedEvent
             examples:
               - name: packStandardDefined
@@ -5903,7 +6054,7 @@ channels:
                     type:
                       const: >-
                         com.warehouse.wes.labor-performance.standard.LaborStandardRevised
-                      x-parser-schema-id: <anonymous-schema-243>
+                      x-parser-schema-id: <anonymous-schema-244>
                     data:
                       type: object
                       description: >-
@@ -5924,7 +6075,7 @@ channels:
                           description: >-
                             labor-performance's standard id; one row per id in
                             the local copy, the same id again changes nothing.
-                          x-parser-schema-id: <anonymous-schema-235>
+                          x-parser-schema-id: <anonymous-schema-236>
                         task_type:
                           type: string
                           description: >-
@@ -5932,7 +6083,7 @@ channels:
                             SLAM on the producer); it names the plan step of the
                             same process type.
                           example: PACK
-                          x-parser-schema-id: <anonymous-schema-236>
+                          x-parser-schema-id: <anonymous-schema-237>
                         expected_seconds:
                           type: integer
                           format: int64
@@ -5940,7 +6091,7 @@ channels:
                           description: >-
                             Engineered seconds per task; 0 or negative is
                             dead-lettered.
-                          x-parser-schema-id: <anonymous-schema-237>
+                          x-parser-schema-id: <anonymous-schema-238>
                         travel_component_seconds:
                           type: integer
                           format: int64
@@ -5948,7 +6099,7 @@ channels:
                           description: >-
                             Optional part of expected_seconds attributed to
                             travel; stored, not used to price a plan.
-                          x-parser-schema-id: <anonymous-schema-238>
+                          x-parser-schema-id: <anonymous-schema-239>
                         handling_unit:
                           type: string
                           enum:
@@ -5958,21 +6109,21 @@ channels:
                           description: >-
                             Optional; absent = a task-type-only standard, the
                             only kind that prices a plan step.
-                          x-parser-schema-id: <anonymous-schema-239>
+                          x-parser-schema-id: <anonymous-schema-240>
                         site_code:
                           type: string
                           description: >-
                             Optional (labor-performance ADR 0038); a
                             facility-layout site code. Absent = every site.
                           example: SIM1
-                          x-parser-schema-id: <anonymous-schema-240>
+                          x-parser-schema-id: <anonymous-schema-241>
                         effective_from:
                           type: string
                           format: date-time
                           description: When the standard came into force (RFC 3339).
-                          x-parser-schema-id: <anonymous-schema-241>
+                          x-parser-schema-id: <anonymous-schema-242>
                       x-parser-schema-id: LaborStandardData
-                  x-parser-schema-id: <anonymous-schema-242>
+                  x-parser-schema-id: <anonymous-schema-243>
               x-parser-schema-id: LaborStandardRevisedEvent
             examples:
               - name: pickStandardRevisedForASite
@@ -6127,7 +6278,7 @@ channels:
                     type:
                       const: >-
                         com.warehouse.wes.process-path-management.processflow.ProcessFlowDefined
-                      x-parser-schema-id: <anonymous-schema-245>
+                      x-parser-schema-id: <anonymous-schema-246>
                     data:
                       type: object
                       description: >-
@@ -6150,11 +6301,11 @@ channels:
                             The flow's identity, also the `path_id` plans and
                             path-capacity reads use.
                           example: single-unit
-                          x-parser-schema-id: <anonymous-schema-246>
+                          x-parser-schema-id: <anonymous-schema-247>
                         name:
                           type: string
                           example: Single unit
-                          x-parser-schema-id: <anonymous-schema-247>
+                          x-parser-schema-id: <anonymous-schema-248>
                         stages:
                           type: array
                           minItems: 1
@@ -6170,7 +6321,7 @@ channels:
                               path_id:
                                 type: string
                                 example: PICK
-                                x-parser-schema-id: <anonymous-schema-250>
+                                x-parser-schema-id: <anonymous-schema-251>
                               process_type:
                                 type: string
                                 enum:
@@ -6185,22 +6336,22 @@ channels:
                                 description: >-
                                   A value outside the closed set is
                                   dead-lettered and never applied.
-                                x-parser-schema-id: <anonymous-schema-251>
-                            x-parser-schema-id: <anonymous-schema-249>
-                          x-parser-schema-id: <anonymous-schema-248>
+                                x-parser-schema-id: <anonymous-schema-252>
+                            x-parser-schema-id: <anonymous-schema-250>
+                          x-parser-schema-id: <anonymous-schema-249>
                         status:
                           type: string
                           enum:
                             - ACTIVE
                             - RETIRED
-                          x-parser-schema-id: <anonymous-schema-252>
+                          x-parser-schema-id: <anonymous-schema-253>
                         version:
                           type: integer
                           format: int64
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-253>
+                          x-parser-schema-id: <anonymous-schema-254>
                       x-parser-schema-id: ProcessFlowData
-                  x-parser-schema-id: <anonymous-schema-244>
+                  x-parser-schema-id: <anonymous-schema-245>
               x-parser-schema-id: ProcessFlowDefinedEvent
             examples:
               - name: singleUnitDefined
@@ -6313,7 +6464,7 @@ channels:
                     type:
                       const: >-
                         com.warehouse.wes.process-path-management.processflow.ProcessFlowRevised
-                      x-parser-schema-id: <anonymous-schema-255>
+                      x-parser-schema-id: <anonymous-schema-256>
                     data:
                       type: object
                       description: >-
@@ -6336,11 +6487,11 @@ channels:
                             The flow's identity, also the `path_id` plans and
                             path-capacity reads use.
                           example: single-unit
-                          x-parser-schema-id: <anonymous-schema-246>
+                          x-parser-schema-id: <anonymous-schema-247>
                         name:
                           type: string
                           example: Single unit
-                          x-parser-schema-id: <anonymous-schema-247>
+                          x-parser-schema-id: <anonymous-schema-248>
                         stages:
                           type: array
                           minItems: 1
@@ -6356,7 +6507,7 @@ channels:
                               path_id:
                                 type: string
                                 example: PICK
-                                x-parser-schema-id: <anonymous-schema-250>
+                                x-parser-schema-id: <anonymous-schema-251>
                               process_type:
                                 type: string
                                 enum:
@@ -6371,22 +6522,22 @@ channels:
                                 description: >-
                                   A value outside the closed set is
                                   dead-lettered and never applied.
-                                x-parser-schema-id: <anonymous-schema-251>
-                            x-parser-schema-id: <anonymous-schema-249>
-                          x-parser-schema-id: <anonymous-schema-248>
+                                x-parser-schema-id: <anonymous-schema-252>
+                            x-parser-schema-id: <anonymous-schema-250>
+                          x-parser-schema-id: <anonymous-schema-249>
                         status:
                           type: string
                           enum:
                             - ACTIVE
                             - RETIRED
-                          x-parser-schema-id: <anonymous-schema-252>
+                          x-parser-schema-id: <anonymous-schema-253>
                         version:
                           type: integer
                           format: int64
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-253>
+                          x-parser-schema-id: <anonymous-schema-254>
                       x-parser-schema-id: ProcessFlowData
-                  x-parser-schema-id: <anonymous-schema-254>
+                  x-parser-schema-id: <anonymous-schema-255>
               x-parser-schema-id: ProcessFlowRevisedEvent
             examples:
               - name: singleUnitRevised
@@ -6498,7 +6649,7 @@ channels:
                     type:
                       const: >-
                         com.warehouse.wes.process-path-management.processflow.ProcessFlowRetired
-                      x-parser-schema-id: <anonymous-schema-257>
+                      x-parser-schema-id: <anonymous-schema-258>
                     data:
                       type: object
                       description: >-
@@ -6521,11 +6672,11 @@ channels:
                             The flow's identity, also the `path_id` plans and
                             path-capacity reads use.
                           example: single-unit
-                          x-parser-schema-id: <anonymous-schema-246>
+                          x-parser-schema-id: <anonymous-schema-247>
                         name:
                           type: string
                           example: Single unit
-                          x-parser-schema-id: <anonymous-schema-247>
+                          x-parser-schema-id: <anonymous-schema-248>
                         stages:
                           type: array
                           minItems: 1
@@ -6541,7 +6692,7 @@ channels:
                               path_id:
                                 type: string
                                 example: PICK
-                                x-parser-schema-id: <anonymous-schema-250>
+                                x-parser-schema-id: <anonymous-schema-251>
                               process_type:
                                 type: string
                                 enum:
@@ -6556,22 +6707,22 @@ channels:
                                 description: >-
                                   A value outside the closed set is
                                   dead-lettered and never applied.
-                                x-parser-schema-id: <anonymous-schema-251>
-                            x-parser-schema-id: <anonymous-schema-249>
-                          x-parser-schema-id: <anonymous-schema-248>
+                                x-parser-schema-id: <anonymous-schema-252>
+                            x-parser-schema-id: <anonymous-schema-250>
+                          x-parser-schema-id: <anonymous-schema-249>
                         status:
                           type: string
                           enum:
                             - ACTIVE
                             - RETIRED
-                          x-parser-schema-id: <anonymous-schema-252>
+                          x-parser-schema-id: <anonymous-schema-253>
                         version:
                           type: integer
                           format: int64
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-253>
+                          x-parser-schema-id: <anonymous-schema-254>
                       x-parser-schema-id: ProcessFlowData
-                  x-parser-schema-id: <anonymous-schema-256>
+                  x-parser-schema-id: <anonymous-schema-257>
               x-parser-schema-id: ProcessFlowRetiredEvent
             examples:
               - name: singleUnitRetired
@@ -11575,13 +11726,25 @@ components:
                       Must equal the CloudEvents `subject`; a mismatch or a
                       blank value is dead-lettered.
                     x-parser-schema-id: <anonymous-schema-230>
+                  site_id:
+                    type: string
+                    description: >-
+                      Optional. The site the task's work was done at
+                      (fulfillment-execution's ADR 0070; omitted when the
+                      producer knows no site). The completion is attributed to
+                      it (surrounding space trimmed); when it is absent, null or
+                      blank the configured fallback `DEMAND_SITE_ID` is used
+                      (ADR 0028). A capacity plan sees the completion only when
+                      its `location` equals this code.
+                    example: WH1
+                    x-parser-schema-id: <anonymous-schema-231>
                   task_type:
                     type: string
                     description: >-
                       The process step (PICK, PACK, ...); upper-cased to form
                       the read model's process_type.
                     example: PICK
-                    x-parser-schema-id: <anonymous-schema-231>
+                    x-parser-schema-id: <anonymous-schema-232>
                   duration_seconds:
                     type: integer
                     format: int64
@@ -11589,7 +11752,7 @@ components:
                     description: >-
                       Optional; completions without it count as tasks but do not
                       contribute to the mean duration.
-                    x-parser-schema-id: <anonymous-schema-232>
+                    x-parser-schema-id: <anonymous-schema-233>
                 x-parser-schema-id: TaskCompletedData
             x-parser-schema-id: <anonymous-schema-227>
         x-parser-schema-id: TaskCompletedEvent
@@ -11698,7 +11861,7 @@ components:
               type:
                 const: >-
                   com.warehouse.wes.labor-performance.standard.LaborStandardDefined
-                x-parser-schema-id: <anonymous-schema-234>
+                x-parser-schema-id: <anonymous-schema-235>
               data:
                 type: object
                 description: >-
@@ -11718,7 +11881,7 @@ components:
                     description: >-
                       labor-performance's standard id; one row per id in the
                       local copy, the same id again changes nothing.
-                    x-parser-schema-id: <anonymous-schema-235>
+                    x-parser-schema-id: <anonymous-schema-236>
                   task_type:
                     type: string
                     description: >-
@@ -11726,7 +11889,7 @@ components:
                       the producer); it names the plan step of the same process
                       type.
                     example: PACK
-                    x-parser-schema-id: <anonymous-schema-236>
+                    x-parser-schema-id: <anonymous-schema-237>
                   expected_seconds:
                     type: integer
                     format: int64
@@ -11734,7 +11897,7 @@ components:
                     description: >-
                       Engineered seconds per task; 0 or negative is
                       dead-lettered.
-                    x-parser-schema-id: <anonymous-schema-237>
+                    x-parser-schema-id: <anonymous-schema-238>
                   travel_component_seconds:
                     type: integer
                     format: int64
@@ -11742,7 +11905,7 @@ components:
                     description: >-
                       Optional part of expected_seconds attributed to travel;
                       stored, not used to price a plan.
-                    x-parser-schema-id: <anonymous-schema-238>
+                    x-parser-schema-id: <anonymous-schema-239>
                   handling_unit:
                     type: string
                     enum:
@@ -11752,21 +11915,21 @@ components:
                     description: >-
                       Optional; absent = a task-type-only standard, the only
                       kind that prices a plan step.
-                    x-parser-schema-id: <anonymous-schema-239>
+                    x-parser-schema-id: <anonymous-schema-240>
                   site_code:
                     type: string
                     description: >-
                       Optional (labor-performance ADR 0038); a facility-layout
                       site code. Absent = every site.
                     example: SIM1
-                    x-parser-schema-id: <anonymous-schema-240>
+                    x-parser-schema-id: <anonymous-schema-241>
                   effective_from:
                     type: string
                     format: date-time
                     description: When the standard came into force (RFC 3339).
-                    x-parser-schema-id: <anonymous-schema-241>
+                    x-parser-schema-id: <anonymous-schema-242>
                 x-parser-schema-id: LaborStandardData
-            x-parser-schema-id: <anonymous-schema-233>
+            x-parser-schema-id: <anonymous-schema-234>
         x-parser-schema-id: LaborStandardDefinedEvent
       examples:
         - name: packStandardDefined
@@ -11875,7 +12038,7 @@ components:
               type:
                 const: >-
                   com.warehouse.wes.labor-performance.standard.LaborStandardRevised
-                x-parser-schema-id: <anonymous-schema-243>
+                x-parser-schema-id: <anonymous-schema-244>
               data:
                 type: object
                 description: >-
@@ -11895,7 +12058,7 @@ components:
                     description: >-
                       labor-performance's standard id; one row per id in the
                       local copy, the same id again changes nothing.
-                    x-parser-schema-id: <anonymous-schema-235>
+                    x-parser-schema-id: <anonymous-schema-236>
                   task_type:
                     type: string
                     description: >-
@@ -11903,7 +12066,7 @@ components:
                       the producer); it names the plan step of the same process
                       type.
                     example: PACK
-                    x-parser-schema-id: <anonymous-schema-236>
+                    x-parser-schema-id: <anonymous-schema-237>
                   expected_seconds:
                     type: integer
                     format: int64
@@ -11911,7 +12074,7 @@ components:
                     description: >-
                       Engineered seconds per task; 0 or negative is
                       dead-lettered.
-                    x-parser-schema-id: <anonymous-schema-237>
+                    x-parser-schema-id: <anonymous-schema-238>
                   travel_component_seconds:
                     type: integer
                     format: int64
@@ -11919,7 +12082,7 @@ components:
                     description: >-
                       Optional part of expected_seconds attributed to travel;
                       stored, not used to price a plan.
-                    x-parser-schema-id: <anonymous-schema-238>
+                    x-parser-schema-id: <anonymous-schema-239>
                   handling_unit:
                     type: string
                     enum:
@@ -11929,21 +12092,21 @@ components:
                     description: >-
                       Optional; absent = a task-type-only standard, the only
                       kind that prices a plan step.
-                    x-parser-schema-id: <anonymous-schema-239>
+                    x-parser-schema-id: <anonymous-schema-240>
                   site_code:
                     type: string
                     description: >-
                       Optional (labor-performance ADR 0038); a facility-layout
                       site code. Absent = every site.
                     example: SIM1
-                    x-parser-schema-id: <anonymous-schema-240>
+                    x-parser-schema-id: <anonymous-schema-241>
                   effective_from:
                     type: string
                     format: date-time
                     description: When the standard came into force (RFC 3339).
-                    x-parser-schema-id: <anonymous-schema-241>
+                    x-parser-schema-id: <anonymous-schema-242>
                 x-parser-schema-id: LaborStandardData
-            x-parser-schema-id: <anonymous-schema-242>
+            x-parser-schema-id: <anonymous-schema-243>
         x-parser-schema-id: LaborStandardRevisedEvent
       examples:
         - name: pickStandardRevisedForASite
@@ -12053,7 +12216,7 @@ components:
               type:
                 const: >-
                   com.warehouse.wes.process-path-management.processflow.ProcessFlowDefined
-                x-parser-schema-id: <anonymous-schema-245>
+                x-parser-schema-id: <anonymous-schema-246>
               data:
                 type: object
                 description: >-
@@ -12076,11 +12239,11 @@ components:
                       The flow's identity, also the `path_id` plans and
                       path-capacity reads use.
                     example: single-unit
-                    x-parser-schema-id: <anonymous-schema-246>
+                    x-parser-schema-id: <anonymous-schema-247>
                   name:
                     type: string
                     example: Single unit
-                    x-parser-schema-id: <anonymous-schema-247>
+                    x-parser-schema-id: <anonymous-schema-248>
                   stages:
                     type: array
                     minItems: 1
@@ -12096,7 +12259,7 @@ components:
                         path_id:
                           type: string
                           example: PICK
-                          x-parser-schema-id: <anonymous-schema-250>
+                          x-parser-schema-id: <anonymous-schema-251>
                         process_type:
                           type: string
                           enum:
@@ -12111,22 +12274,22 @@ components:
                           description: >-
                             A value outside the closed set is dead-lettered and
                             never applied.
-                          x-parser-schema-id: <anonymous-schema-251>
-                      x-parser-schema-id: <anonymous-schema-249>
-                    x-parser-schema-id: <anonymous-schema-248>
+                          x-parser-schema-id: <anonymous-schema-252>
+                      x-parser-schema-id: <anonymous-schema-250>
+                    x-parser-schema-id: <anonymous-schema-249>
                   status:
                     type: string
                     enum:
                       - ACTIVE
                       - RETIRED
-                    x-parser-schema-id: <anonymous-schema-252>
+                    x-parser-schema-id: <anonymous-schema-253>
                   version:
                     type: integer
                     format: int64
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-253>
+                    x-parser-schema-id: <anonymous-schema-254>
                 x-parser-schema-id: ProcessFlowData
-            x-parser-schema-id: <anonymous-schema-244>
+            x-parser-schema-id: <anonymous-schema-245>
         x-parser-schema-id: ProcessFlowDefinedEvent
       examples:
         - name: singleUnitDefined
@@ -12237,7 +12400,7 @@ components:
               type:
                 const: >-
                   com.warehouse.wes.process-path-management.processflow.ProcessFlowRevised
-                x-parser-schema-id: <anonymous-schema-255>
+                x-parser-schema-id: <anonymous-schema-256>
               data:
                 type: object
                 description: >-
@@ -12260,11 +12423,11 @@ components:
                       The flow's identity, also the `path_id` plans and
                       path-capacity reads use.
                     example: single-unit
-                    x-parser-schema-id: <anonymous-schema-246>
+                    x-parser-schema-id: <anonymous-schema-247>
                   name:
                     type: string
                     example: Single unit
-                    x-parser-schema-id: <anonymous-schema-247>
+                    x-parser-schema-id: <anonymous-schema-248>
                   stages:
                     type: array
                     minItems: 1
@@ -12280,7 +12443,7 @@ components:
                         path_id:
                           type: string
                           example: PICK
-                          x-parser-schema-id: <anonymous-schema-250>
+                          x-parser-schema-id: <anonymous-schema-251>
                         process_type:
                           type: string
                           enum:
@@ -12295,22 +12458,22 @@ components:
                           description: >-
                             A value outside the closed set is dead-lettered and
                             never applied.
-                          x-parser-schema-id: <anonymous-schema-251>
-                      x-parser-schema-id: <anonymous-schema-249>
-                    x-parser-schema-id: <anonymous-schema-248>
+                          x-parser-schema-id: <anonymous-schema-252>
+                      x-parser-schema-id: <anonymous-schema-250>
+                    x-parser-schema-id: <anonymous-schema-249>
                   status:
                     type: string
                     enum:
                       - ACTIVE
                       - RETIRED
-                    x-parser-schema-id: <anonymous-schema-252>
+                    x-parser-schema-id: <anonymous-schema-253>
                   version:
                     type: integer
                     format: int64
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-253>
+                    x-parser-schema-id: <anonymous-schema-254>
                 x-parser-schema-id: ProcessFlowData
-            x-parser-schema-id: <anonymous-schema-254>
+            x-parser-schema-id: <anonymous-schema-255>
         x-parser-schema-id: ProcessFlowRevisedEvent
       examples:
         - name: singleUnitRevised
@@ -12420,7 +12583,7 @@ components:
               type:
                 const: >-
                   com.warehouse.wes.process-path-management.processflow.ProcessFlowRetired
-                x-parser-schema-id: <anonymous-schema-257>
+                x-parser-schema-id: <anonymous-schema-258>
               data:
                 type: object
                 description: >-
@@ -12443,11 +12606,11 @@ components:
                       The flow's identity, also the `path_id` plans and
                       path-capacity reads use.
                     example: single-unit
-                    x-parser-schema-id: <anonymous-schema-246>
+                    x-parser-schema-id: <anonymous-schema-247>
                   name:
                     type: string
                     example: Single unit
-                    x-parser-schema-id: <anonymous-schema-247>
+                    x-parser-schema-id: <anonymous-schema-248>
                   stages:
                     type: array
                     minItems: 1
@@ -12463,7 +12626,7 @@ components:
                         path_id:
                           type: string
                           example: PICK
-                          x-parser-schema-id: <anonymous-schema-250>
+                          x-parser-schema-id: <anonymous-schema-251>
                         process_type:
                           type: string
                           enum:
@@ -12478,22 +12641,22 @@ components:
                           description: >-
                             A value outside the closed set is dead-lettered and
                             never applied.
-                          x-parser-schema-id: <anonymous-schema-251>
-                      x-parser-schema-id: <anonymous-schema-249>
-                    x-parser-schema-id: <anonymous-schema-248>
+                          x-parser-schema-id: <anonymous-schema-252>
+                      x-parser-schema-id: <anonymous-schema-250>
+                    x-parser-schema-id: <anonymous-schema-249>
                   status:
                     type: string
                     enum:
                       - ACTIVE
                       - RETIRED
-                    x-parser-schema-id: <anonymous-schema-252>
+                    x-parser-schema-id: <anonymous-schema-253>
                   version:
                     type: integer
                     format: int64
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-253>
+                    x-parser-schema-id: <anonymous-schema-254>
                 x-parser-schema-id: ProcessFlowData
-            x-parser-schema-id: <anonymous-schema-256>
+            x-parser-schema-id: <anonymous-schema-257>
         x-parser-schema-id: ProcessFlowRetiredEvent
       examples:
         - name: singleUnitRetired
@@ -17305,13 +17468,24 @@ components:
             Must equal the CloudEvents `subject`; a mismatch or a blank value is
             dead-lettered.
           x-parser-schema-id: <anonymous-schema-230>
+        site_id:
+          type: string
+          description: >-
+            Optional. The site the task's work was done at
+            (fulfillment-execution's ADR 0070; omitted when the producer knows
+            no site). The completion is attributed to it (surrounding space
+            trimmed); when it is absent, null or blank the configured fallback
+            `DEMAND_SITE_ID` is used (ADR 0028). A capacity plan sees the
+            completion only when its `location` equals this code.
+          example: WH1
+          x-parser-schema-id: <anonymous-schema-231>
         task_type:
           type: string
           description: >-
             The process step (PICK, PACK, ...); upper-cased to form the read
             model's process_type.
           example: PICK
-          x-parser-schema-id: <anonymous-schema-231>
+          x-parser-schema-id: <anonymous-schema-232>
         duration_seconds:
           type: integer
           format: int64
@@ -17319,7 +17493,7 @@ components:
           description: >-
             Optional; completions without it count as tasks but do not
             contribute to the mean duration.
-          x-parser-schema-id: <anonymous-schema-232>
+          x-parser-schema-id: <anonymous-schema-233>
       x-parser-schema-id: TaskCompletedData
     TaskCompletedEvent:
       description: >-
@@ -17404,13 +17578,25 @@ components:
                     Must equal the CloudEvents `subject`; a mismatch or a blank
                     value is dead-lettered.
                   x-parser-schema-id: <anonymous-schema-230>
+                site_id:
+                  type: string
+                  description: >-
+                    Optional. The site the task's work was done at
+                    (fulfillment-execution's ADR 0070; omitted when the producer
+                    knows no site). The completion is attributed to it
+                    (surrounding space trimmed); when it is absent, null or
+                    blank the configured fallback `DEMAND_SITE_ID` is used (ADR
+                    0028). A capacity plan sees the completion only when its
+                    `location` equals this code.
+                  example: WH1
+                  x-parser-schema-id: <anonymous-schema-231>
                 task_type:
                   type: string
                   description: >-
                     The process step (PICK, PACK, ...); upper-cased to form the
                     read model's process_type.
                   example: PICK
-                  x-parser-schema-id: <anonymous-schema-231>
+                  x-parser-schema-id: <anonymous-schema-232>
                 duration_seconds:
                   type: integer
                   format: int64
@@ -17418,7 +17604,7 @@ components:
                   description: >-
                     Optional; completions without it count as tasks but do not
                     contribute to the mean duration.
-                  x-parser-schema-id: <anonymous-schema-232>
+                  x-parser-schema-id: <anonymous-schema-233>
               x-parser-schema-id: TaskCompletedData
           x-parser-schema-id: <anonymous-schema-227>
       x-parser-schema-id: TaskCompletedEvent
@@ -17440,20 +17626,20 @@ components:
           description: >-
             labor-performance's standard id; one row per id in the local copy,
             the same id again changes nothing.
-          x-parser-schema-id: <anonymous-schema-235>
+          x-parser-schema-id: <anonymous-schema-236>
         task_type:
           type: string
           description: >-
             The task type the standard measures (PICK, PACK, SLAM on the
             producer); it names the plan step of the same process type.
           example: PACK
-          x-parser-schema-id: <anonymous-schema-236>
+          x-parser-schema-id: <anonymous-schema-237>
         expected_seconds:
           type: integer
           format: int64
           minimum: 1
           description: Engineered seconds per task; 0 or negative is dead-lettered.
-          x-parser-schema-id: <anonymous-schema-237>
+          x-parser-schema-id: <anonymous-schema-238>
         travel_component_seconds:
           type: integer
           format: int64
@@ -17461,7 +17647,7 @@ components:
           description: >-
             Optional part of expected_seconds attributed to travel; stored, not
             used to price a plan.
-          x-parser-schema-id: <anonymous-schema-238>
+          x-parser-schema-id: <anonymous-schema-239>
         handling_unit:
           type: string
           enum:
@@ -17471,19 +17657,19 @@ components:
           description: >-
             Optional; absent = a task-type-only standard, the only kind that
             prices a plan step.
-          x-parser-schema-id: <anonymous-schema-239>
+          x-parser-schema-id: <anonymous-schema-240>
         site_code:
           type: string
           description: >-
             Optional (labor-performance ADR 0038); a facility-layout site code.
             Absent = every site.
           example: SIM1
-          x-parser-schema-id: <anonymous-schema-240>
+          x-parser-schema-id: <anonymous-schema-241>
         effective_from:
           type: string
           format: date-time
           description: When the standard came into force (RFC 3339).
-          x-parser-schema-id: <anonymous-schema-241>
+          x-parser-schema-id: <anonymous-schema-242>
       x-parser-schema-id: LaborStandardData
     LaborStandardDefinedEvent:
       description: >-
@@ -17549,7 +17735,7 @@ components:
             type:
               const: >-
                 com.warehouse.wes.labor-performance.standard.LaborStandardDefined
-              x-parser-schema-id: <anonymous-schema-234>
+              x-parser-schema-id: <anonymous-schema-235>
             data:
               type: object
               description: >-
@@ -17569,20 +17755,20 @@ components:
                   description: >-
                     labor-performance's standard id; one row per id in the local
                     copy, the same id again changes nothing.
-                  x-parser-schema-id: <anonymous-schema-235>
+                  x-parser-schema-id: <anonymous-schema-236>
                 task_type:
                   type: string
                   description: >-
                     The task type the standard measures (PICK, PACK, SLAM on the
                     producer); it names the plan step of the same process type.
                   example: PACK
-                  x-parser-schema-id: <anonymous-schema-236>
+                  x-parser-schema-id: <anonymous-schema-237>
                 expected_seconds:
                   type: integer
                   format: int64
                   minimum: 1
                   description: Engineered seconds per task; 0 or negative is dead-lettered.
-                  x-parser-schema-id: <anonymous-schema-237>
+                  x-parser-schema-id: <anonymous-schema-238>
                 travel_component_seconds:
                   type: integer
                   format: int64
@@ -17590,7 +17776,7 @@ components:
                   description: >-
                     Optional part of expected_seconds attributed to travel;
                     stored, not used to price a plan.
-                  x-parser-schema-id: <anonymous-schema-238>
+                  x-parser-schema-id: <anonymous-schema-239>
                 handling_unit:
                   type: string
                   enum:
@@ -17600,21 +17786,21 @@ components:
                   description: >-
                     Optional; absent = a task-type-only standard, the only kind
                     that prices a plan step.
-                  x-parser-schema-id: <anonymous-schema-239>
+                  x-parser-schema-id: <anonymous-schema-240>
                 site_code:
                   type: string
                   description: >-
                     Optional (labor-performance ADR 0038); a facility-layout
                     site code. Absent = every site.
                   example: SIM1
-                  x-parser-schema-id: <anonymous-schema-240>
+                  x-parser-schema-id: <anonymous-schema-241>
                 effective_from:
                   type: string
                   format: date-time
                   description: When the standard came into force (RFC 3339).
-                  x-parser-schema-id: <anonymous-schema-241>
+                  x-parser-schema-id: <anonymous-schema-242>
               x-parser-schema-id: LaborStandardData
-          x-parser-schema-id: <anonymous-schema-233>
+          x-parser-schema-id: <anonymous-schema-234>
       x-parser-schema-id: LaborStandardDefinedEvent
     LaborStandardRevisedEvent:
       description: >-
@@ -17680,7 +17866,7 @@ components:
             type:
               const: >-
                 com.warehouse.wes.labor-performance.standard.LaborStandardRevised
-              x-parser-schema-id: <anonymous-schema-243>
+              x-parser-schema-id: <anonymous-schema-244>
             data:
               type: object
               description: >-
@@ -17700,20 +17886,20 @@ components:
                   description: >-
                     labor-performance's standard id; one row per id in the local
                     copy, the same id again changes nothing.
-                  x-parser-schema-id: <anonymous-schema-235>
+                  x-parser-schema-id: <anonymous-schema-236>
                 task_type:
                   type: string
                   description: >-
                     The task type the standard measures (PICK, PACK, SLAM on the
                     producer); it names the plan step of the same process type.
                   example: PACK
-                  x-parser-schema-id: <anonymous-schema-236>
+                  x-parser-schema-id: <anonymous-schema-237>
                 expected_seconds:
                   type: integer
                   format: int64
                   minimum: 1
                   description: Engineered seconds per task; 0 or negative is dead-lettered.
-                  x-parser-schema-id: <anonymous-schema-237>
+                  x-parser-schema-id: <anonymous-schema-238>
                 travel_component_seconds:
                   type: integer
                   format: int64
@@ -17721,7 +17907,7 @@ components:
                   description: >-
                     Optional part of expected_seconds attributed to travel;
                     stored, not used to price a plan.
-                  x-parser-schema-id: <anonymous-schema-238>
+                  x-parser-schema-id: <anonymous-schema-239>
                 handling_unit:
                   type: string
                   enum:
@@ -17731,21 +17917,21 @@ components:
                   description: >-
                     Optional; absent = a task-type-only standard, the only kind
                     that prices a plan step.
-                  x-parser-schema-id: <anonymous-schema-239>
+                  x-parser-schema-id: <anonymous-schema-240>
                 site_code:
                   type: string
                   description: >-
                     Optional (labor-performance ADR 0038); a facility-layout
                     site code. Absent = every site.
                   example: SIM1
-                  x-parser-schema-id: <anonymous-schema-240>
+                  x-parser-schema-id: <anonymous-schema-241>
                 effective_from:
                   type: string
                   format: date-time
                   description: When the standard came into force (RFC 3339).
-                  x-parser-schema-id: <anonymous-schema-241>
+                  x-parser-schema-id: <anonymous-schema-242>
               x-parser-schema-id: LaborStandardData
-          x-parser-schema-id: <anonymous-schema-242>
+          x-parser-schema-id: <anonymous-schema-243>
       x-parser-schema-id: LaborStandardRevisedEvent
     ProcessFlowData:
       type: object
@@ -17768,11 +17954,11 @@ components:
             The flow's identity, also the `path_id` plans and path-capacity
             reads use.
           example: single-unit
-          x-parser-schema-id: <anonymous-schema-246>
+          x-parser-schema-id: <anonymous-schema-247>
         name:
           type: string
           example: Single unit
-          x-parser-schema-id: <anonymous-schema-247>
+          x-parser-schema-id: <anonymous-schema-248>
         stages:
           type: array
           minItems: 1
@@ -17788,7 +17974,7 @@ components:
               path_id:
                 type: string
                 example: PICK
-                x-parser-schema-id: <anonymous-schema-250>
+                x-parser-schema-id: <anonymous-schema-251>
               process_type:
                 type: string
                 enum:
@@ -17803,20 +17989,20 @@ components:
                 description: >-
                   A value outside the closed set is dead-lettered and never
                   applied.
-                x-parser-schema-id: <anonymous-schema-251>
-            x-parser-schema-id: <anonymous-schema-249>
-          x-parser-schema-id: <anonymous-schema-248>
+                x-parser-schema-id: <anonymous-schema-252>
+            x-parser-schema-id: <anonymous-schema-250>
+          x-parser-schema-id: <anonymous-schema-249>
         status:
           type: string
           enum:
             - ACTIVE
             - RETIRED
-          x-parser-schema-id: <anonymous-schema-252>
+          x-parser-schema-id: <anonymous-schema-253>
         version:
           type: integer
           format: int64
           minimum: 1
-          x-parser-schema-id: <anonymous-schema-253>
+          x-parser-schema-id: <anonymous-schema-254>
       x-parser-schema-id: ProcessFlowData
     ProcessFlowDefinedEvent:
       description: >-
@@ -17882,7 +18068,7 @@ components:
             type:
               const: >-
                 com.warehouse.wes.process-path-management.processflow.ProcessFlowDefined
-              x-parser-schema-id: <anonymous-schema-245>
+              x-parser-schema-id: <anonymous-schema-246>
             data:
               type: object
               description: >-
@@ -17904,11 +18090,11 @@ components:
                     The flow's identity, also the `path_id` plans and
                     path-capacity reads use.
                   example: single-unit
-                  x-parser-schema-id: <anonymous-schema-246>
+                  x-parser-schema-id: <anonymous-schema-247>
                 name:
                   type: string
                   example: Single unit
-                  x-parser-schema-id: <anonymous-schema-247>
+                  x-parser-schema-id: <anonymous-schema-248>
                 stages:
                   type: array
                   minItems: 1
@@ -17924,7 +18110,7 @@ components:
                       path_id:
                         type: string
                         example: PICK
-                        x-parser-schema-id: <anonymous-schema-250>
+                        x-parser-schema-id: <anonymous-schema-251>
                       process_type:
                         type: string
                         enum:
@@ -17939,22 +18125,22 @@ components:
                         description: >-
                           A value outside the closed set is dead-lettered and
                           never applied.
-                        x-parser-schema-id: <anonymous-schema-251>
-                    x-parser-schema-id: <anonymous-schema-249>
-                  x-parser-schema-id: <anonymous-schema-248>
+                        x-parser-schema-id: <anonymous-schema-252>
+                    x-parser-schema-id: <anonymous-schema-250>
+                  x-parser-schema-id: <anonymous-schema-249>
                 status:
                   type: string
                   enum:
                     - ACTIVE
                     - RETIRED
-                  x-parser-schema-id: <anonymous-schema-252>
+                  x-parser-schema-id: <anonymous-schema-253>
                 version:
                   type: integer
                   format: int64
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-253>
+                  x-parser-schema-id: <anonymous-schema-254>
               x-parser-schema-id: ProcessFlowData
-          x-parser-schema-id: <anonymous-schema-244>
+          x-parser-schema-id: <anonymous-schema-245>
       x-parser-schema-id: ProcessFlowDefinedEvent
     ProcessFlowRevisedEvent:
       description: >-
@@ -18020,7 +18206,7 @@ components:
             type:
               const: >-
                 com.warehouse.wes.process-path-management.processflow.ProcessFlowRevised
-              x-parser-schema-id: <anonymous-schema-255>
+              x-parser-schema-id: <anonymous-schema-256>
             data:
               type: object
               description: >-
@@ -18042,11 +18228,11 @@ components:
                     The flow's identity, also the `path_id` plans and
                     path-capacity reads use.
                   example: single-unit
-                  x-parser-schema-id: <anonymous-schema-246>
+                  x-parser-schema-id: <anonymous-schema-247>
                 name:
                   type: string
                   example: Single unit
-                  x-parser-schema-id: <anonymous-schema-247>
+                  x-parser-schema-id: <anonymous-schema-248>
                 stages:
                   type: array
                   minItems: 1
@@ -18062,7 +18248,7 @@ components:
                       path_id:
                         type: string
                         example: PICK
-                        x-parser-schema-id: <anonymous-schema-250>
+                        x-parser-schema-id: <anonymous-schema-251>
                       process_type:
                         type: string
                         enum:
@@ -18077,22 +18263,22 @@ components:
                         description: >-
                           A value outside the closed set is dead-lettered and
                           never applied.
-                        x-parser-schema-id: <anonymous-schema-251>
-                    x-parser-schema-id: <anonymous-schema-249>
-                  x-parser-schema-id: <anonymous-schema-248>
+                        x-parser-schema-id: <anonymous-schema-252>
+                    x-parser-schema-id: <anonymous-schema-250>
+                  x-parser-schema-id: <anonymous-schema-249>
                 status:
                   type: string
                   enum:
                     - ACTIVE
                     - RETIRED
-                  x-parser-schema-id: <anonymous-schema-252>
+                  x-parser-schema-id: <anonymous-schema-253>
                 version:
                   type: integer
                   format: int64
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-253>
+                  x-parser-schema-id: <anonymous-schema-254>
               x-parser-schema-id: ProcessFlowData
-          x-parser-schema-id: <anonymous-schema-254>
+          x-parser-schema-id: <anonymous-schema-255>
       x-parser-schema-id: ProcessFlowRevisedEvent
     ProcessFlowRetiredEvent:
       description: >-
@@ -18158,7 +18344,7 @@ components:
             type:
               const: >-
                 com.warehouse.wes.process-path-management.processflow.ProcessFlowRetired
-              x-parser-schema-id: <anonymous-schema-257>
+              x-parser-schema-id: <anonymous-schema-258>
             data:
               type: object
               description: >-
@@ -18180,11 +18366,11 @@ components:
                     The flow's identity, also the `path_id` plans and
                     path-capacity reads use.
                   example: single-unit
-                  x-parser-schema-id: <anonymous-schema-246>
+                  x-parser-schema-id: <anonymous-schema-247>
                 name:
                   type: string
                   example: Single unit
-                  x-parser-schema-id: <anonymous-schema-247>
+                  x-parser-schema-id: <anonymous-schema-248>
                 stages:
                   type: array
                   minItems: 1
@@ -18200,7 +18386,7 @@ components:
                       path_id:
                         type: string
                         example: PICK
-                        x-parser-schema-id: <anonymous-schema-250>
+                        x-parser-schema-id: <anonymous-schema-251>
                       process_type:
                         type: string
                         enum:
@@ -18215,22 +18401,22 @@ components:
                         description: >-
                           A value outside the closed set is dead-lettered and
                           never applied.
-                        x-parser-schema-id: <anonymous-schema-251>
-                    x-parser-schema-id: <anonymous-schema-249>
-                  x-parser-schema-id: <anonymous-schema-248>
+                        x-parser-schema-id: <anonymous-schema-252>
+                    x-parser-schema-id: <anonymous-schema-250>
+                  x-parser-schema-id: <anonymous-schema-249>
                 status:
                   type: string
                   enum:
                     - ACTIVE
                     - RETIRED
-                  x-parser-schema-id: <anonymous-schema-252>
+                  x-parser-schema-id: <anonymous-schema-253>
                 version:
                   type: integer
                   format: int64
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-253>
+                  x-parser-schema-id: <anonymous-schema-254>
               x-parser-schema-id: ProcessFlowData
-          x-parser-schema-id: <anonymous-schema-256>
+          x-parser-schema-id: <anonymous-schema-257>
       x-parser-schema-id: ProcessFlowRetiredEvent
 x-parser-spec-parsed: true
 x-parser-api-version: 3

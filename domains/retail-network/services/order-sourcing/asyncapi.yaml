@@ -53,16 +53,17 @@ info:
     the order never merges.
 
 
-    **Consumed.** Thirty-four event types from nine producers (ADR 0003):
+    **Consumed.** Thirty-six event types from nine producers (ADR 0003):
     commands that drive the aggregate (CustomerOrderPlaced,
-    CustomerOrderCancelled, PromiseRevised, the purchase-order outcomes,
-    VendorShipmentConfirmed, PackageDelivered, BookingMoved) and the events that
-    feed the five local read models (NodeProfileView, NetworkGraphView,
-    AvailabilityView, ScorecardView, PromiseBookPressureView). Every consumer is
-    idempotent on the CloudEvents `id` and dispatches on the full `type`;
-    unknown types and fields are ignored. Messages that are not CloudEvents and
-    unrouted types are skipped; undecodable or invalid payloads and handlers
-    that exhaust 5 attempts go to `<topic>.dlq`.
+    CustomerOrderCancelled, PromiseRevised, the purchase-order outcomes, the
+    answers to a cancel request, VendorShipmentConfirmed, PackageDelivered,
+    BookingMoved) and the events that feed the five local read models
+    (NodeProfileView, NetworkGraphView, AvailabilityView, ScorecardView,
+    PromiseBookPressureView). Every consumer is idempotent on the CloudEvents
+    `id` and dispatches on the full `type`; unknown types and fields are
+    ignored. Messages that are not CloudEvents and unrouted types are skipped;
+    undecodable or invalid payloads and handlers that exhaust 5 attempts go to
+    `<topic>.dlq`.
 
 
     **Own events, read back for analytics (ADR 0013).** The analytics projector
@@ -1502,9 +1503,6 @@ channels:
                 withdrawnAt: '2026-10-22T19:01:00Z'
         x-parser-unique-object-id: order-sourcing-FulfillmentReleaseWithdrawn
       order-sourcing-FulfillmentCancelRequested:
-        x-no-consumer-reason: >-
-          ADR 0023: vendor-connectivity starts answering the cancel request in a
-          follow-up; until then the answer timeout cancels the group
         name: FulfillmentCancelRequested
         title: >-
           A cancel request for a vendor-released group waits for the vendor's
@@ -1524,8 +1522,12 @@ channels:
           locks the group and refuses the cancel (FulfillmentLocked and
           FulfillmentCancelRefused with `reason` CANCEL_AFTER_ACKNOWLEDGEMENT);
           a rejection or an expiry cancels it (FulfillmentCancelled, never a
-          re-sourcing); no answer within `VENDOR_CANCEL_ANSWER_TTL` cancels it
-          (FulfillmentCancelled). `reason` is the request's reason.
+          re-sourcing); vendor-connectivity answers it with
+          PurchaseOrderCancelled (the group is cancelled, FulfillmentCancelled)
+          or PurchaseOrderCancelRefused (locked and refused, unless the
+          acceptance already did); no answer within `VENDOR_CANCEL_ANSWER_TTL`
+          cancels it (FulfillmentCancelled). `reason` is the request's reason.
+          Consumers: vendor-connectivity (AnswerCancelRequest, its ADR 0017).
         contentType: application/cloudevents+json
         tags:
           - name: assignment
@@ -6349,6 +6351,222 @@ channels:
                 nodeId: node-fc-ws-sor-01
                 ackBy: '2026-10-22T16:25:00Z'
         x-parser-unique-object-id: vendor-connectivity-PurchaseOrderExpired
+      vendor-connectivity-PurchaseOrderCancelled:
+        name: PurchaseOrderCancelled
+        title: The vendor cancelled a purchase order
+        summary: The vendor cancelled an ISSUED purchase order.
+        description: >-
+          `type` =
+          `com.retailnetwork.partner.vendor-connectivity.purchaseorder.PurchaseOrderCancelled`,
+          from vendor-connectivity (stream `events`). Fields relied on are
+          required; every other field is ignored. Use: AnswerCancelRequest
+          (granted, ADR 0023): while a cancel request is pending on
+          (`assignmentId`, `releaseNo`) the group is CANCELLED with the
+          request's reason (FulfillmentCancelled). Without a pending request on
+          that release (none made, already answered, another or no `releaseNo`)
+          it is logged and changes nothing.
+        contentType: application/cloudevents+json
+        tags:
+          - name: consumed
+        payload:
+          allOf:
+            - type: object
+              description: >-
+                The CloudEvents 1.0 attributes this service relies on when
+                consuming. Unknown attributes and unknown data fields are
+                ignored.
+              required:
+                - specversion
+                - id
+                - type
+                - data
+              properties:
+                specversion:
+                  type: string
+                  const: '1.0'
+                  x-parser-schema-id: <anonymous-schema-182>
+                id:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-183>
+                source:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-184>
+                type:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-185>
+                subject:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-186>
+                time:
+                  type: string
+                  format: date-time
+                  x-parser-schema-id: <anonymous-schema-187>
+                datacontenttype:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-188>
+                dataschema:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-189>
+                data:
+                  type: object
+                  x-parser-schema-id: <anonymous-schema-190>
+              x-parser-schema-id: ConsumedCloudEvent
+            - type: object
+              properties:
+                data:
+                  type: object
+                  required:
+                    - assignmentId
+                  properties:
+                    poNumber:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-417>
+                    assignmentId:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-418>
+                    releaseNo:
+                      type: integer
+                      x-parser-schema-id: <anonymous-schema-419>
+                    reason:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-420>
+                  x-parser-schema-id: <anonymous-schema-416>
+              x-parser-schema-id: <anonymous-schema-415>
+          x-parser-schema-id: PurchaseOrderCancelledEvent
+        examples:
+          - name: PurchaseOrderCancelled
+            summary: >-
+              The vendor cancelled the purchase order a cancel request asked
+              about.
+            payload:
+              specversion: '1.0'
+              id: 9b2f4c1e-6a7d-4e0b-8f31-2c5d7a9e1b44
+              source: /retailnetwork/vendor-connectivity
+              type: >-
+                com.retailnetwork.partner.vendor-connectivity.purchaseorder.PurchaseOrderCancelled
+              subject: po-55120
+              time: '2026-10-22T19:01:00Z'
+              datacontenttype: application/json
+              dataschema: >-
+                urn:retailnetwork:vendor-connectivity:events:PurchaseOrderCancelled:v1
+              data:
+                poNumber: po-55120
+                assignmentId: asg-7f3c2d10
+                releaseNo: 1
+                reason: CUSTOMER_REQUEST
+        x-parser-unique-object-id: vendor-connectivity-PurchaseOrderCancelled
+      vendor-connectivity-PurchaseOrderCancelRefused:
+        name: PurchaseOrderCancelRefused
+        title: The vendor refused a cancel request
+        summary: >-
+          The vendor refused a cancel request on a purchase order it already
+          accepted.
+        description: >-
+          `type` =
+          `com.retailnetwork.partner.vendor-connectivity.purchaseorder.PurchaseOrderCancelRefused`,
+          from vendor-connectivity (stream `events`). Fields relied on are
+          required; every other field is ignored. Use: AnswerCancelRequest
+          (refused, ADR 0023). The refusal is final and only follows the
+          acceptance: a request still pending on (`assignmentId`, `releaseNo`)
+          locks the group and raises FulfillmentLocked and
+          FulfillmentCancelRefused (`reason` CANCEL_AFTER_ACKNOWLEDGEMENT); when
+          PurchaseOrderAccepted already did, or no request is pending on that
+          release, it is logged and changes nothing.
+        contentType: application/cloudevents+json
+        tags:
+          - name: consumed
+        payload:
+          allOf:
+            - type: object
+              description: >-
+                The CloudEvents 1.0 attributes this service relies on when
+                consuming. Unknown attributes and unknown data fields are
+                ignored.
+              required:
+                - specversion
+                - id
+                - type
+                - data
+              properties:
+                specversion:
+                  type: string
+                  const: '1.0'
+                  x-parser-schema-id: <anonymous-schema-182>
+                id:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-183>
+                source:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-184>
+                type:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-185>
+                subject:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-186>
+                time:
+                  type: string
+                  format: date-time
+                  x-parser-schema-id: <anonymous-schema-187>
+                datacontenttype:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-188>
+                dataschema:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-189>
+                data:
+                  type: object
+                  x-parser-schema-id: <anonymous-schema-190>
+              x-parser-schema-id: ConsumedCloudEvent
+            - type: object
+              properties:
+                data:
+                  type: object
+                  required:
+                    - assignmentId
+                    - releaseNo
+                  properties:
+                    poNumber:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-423>
+                    assignmentId:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-424>
+                    releaseNo:
+                      type: integer
+                      x-parser-schema-id: <anonymous-schema-425>
+                    state:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-426>
+                    reasonCode:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-427>
+                  x-parser-schema-id: <anonymous-schema-422>
+              x-parser-schema-id: <anonymous-schema-421>
+          x-parser-schema-id: PurchaseOrderCancelRefusedEvent
+        examples:
+          - name: PurchaseOrderCancelRefused
+            summary: >-
+              The vendor had accepted the purchase order; the cancel request is
+              refused.
+            payload:
+              specversion: '1.0'
+              id: 2c7e9a41-5d3b-4f8e-a1c6-7b0d2e9f4a58
+              source: /retailnetwork/vendor-connectivity
+              type: >-
+                com.retailnetwork.partner.vendor-connectivity.purchaseorder.PurchaseOrderCancelRefused
+              subject: po-55120
+              time: '2026-10-22T19:01:02Z'
+              datacontenttype: application/json
+              dataschema: >-
+                urn:retailnetwork:vendor-connectivity:events:PurchaseOrderCancelRefused:v1
+              data:
+                poNumber: po-55120
+                assignmentId: asg-7f3c2d10
+                releaseNo: 1
+                state: ACCEPTED
+                reasonCode: CANCEL_AFTER_ACKNOWLEDGEMENT
+        x-parser-unique-object-id: vendor-connectivity-PurchaseOrderCancelRefused
       vendor-connectivity-VendorShipmentConfirmed:
         name: VendorShipmentConfirmed
         title: The vendor confirmed shipment of an order
@@ -6416,25 +6634,25 @@ channels:
                   properties:
                     poNumber:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-417>
+                      x-parser-schema-id: <anonymous-schema-430>
                     assignmentId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-418>
+                      x-parser-schema-id: <anonymous-schema-431>
                     nodeId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-419>
+                      x-parser-schema-id: <anonymous-schema-432>
                     trackingNumbers:
                       type: array
                       items:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-421>
-                      x-parser-schema-id: <anonymous-schema-420>
+                        x-parser-schema-id: <anonymous-schema-434>
+                      x-parser-schema-id: <anonymous-schema-433>
                     shippedAt:
                       type: string
                       format: date-time
-                      x-parser-schema-id: <anonymous-schema-422>
-                  x-parser-schema-id: <anonymous-schema-416>
-              x-parser-schema-id: <anonymous-schema-415>
+                      x-parser-schema-id: <anonymous-schema-435>
+                  x-parser-schema-id: <anonymous-schema-429>
+              x-parser-schema-id: <anonymous-schema-428>
           x-parser-schema-id: VendorShipmentConfirmedEvent
         examples:
           - name: VendorShipmentConfirmed
@@ -7876,9 +8094,6 @@ operations:
                   withdrawnAt: '2026-10-22T19:01:00Z'
           x-parser-unique-object-id: order-sourcing-FulfillmentReleaseWithdrawn
         order-sourcing-FulfillmentCancelRequested:
-          x-no-consumer-reason: >-
-            ADR 0023: vendor-connectivity starts answering the cancel request in
-            a follow-up; until then the answer timeout cancels the group
           name: FulfillmentCancelRequested
           title: >-
             A cancel request for a vendor-released group waits for the vendor's
@@ -7898,9 +8113,13 @@ operations:
             decides. An acceptance locks the group and refuses the cancel
             (FulfillmentLocked and FulfillmentCancelRefused with `reason`
             CANCEL_AFTER_ACKNOWLEDGEMENT); a rejection or an expiry cancels it
-            (FulfillmentCancelled, never a re-sourcing); no answer within
+            (FulfillmentCancelled, never a re-sourcing); vendor-connectivity
+            answers it with PurchaseOrderCancelled (the group is cancelled,
+            FulfillmentCancelled) or PurchaseOrderCancelRefused (locked and
+            refused, unless the acceptance already did); no answer within
             `VENDOR_CANCEL_ANSWER_TTL` cancels it (FulfillmentCancelled).
-            `reason` is the request's reason.
+            `reason` is the request's reason. Consumers: vendor-connectivity
+            (AnswerCancelRequest, its ADR 0017).
           contentType: application/cloudevents+json
           tags:
             - name: assignment
@@ -9389,10 +9608,7 @@ operations:
                 reason: PROMISE_REVISED
                 withdrawnAt: '2026-10-22T19:01:00Z'
         x-parser-unique-object-id: order-sourcing-FulfillmentReleaseWithdrawn
-      - x-no-consumer-reason: >-
-          ADR 0023: vendor-connectivity starts answering the cancel request in a
-          follow-up; until then the answer timeout cancels the group
-        name: FulfillmentCancelRequested
+      - name: FulfillmentCancelRequested
         title: >-
           A cancel request for a vendor-released group waits for the vendor's
           answer
@@ -9411,8 +9627,12 @@ operations:
           locks the group and refuses the cancel (FulfillmentLocked and
           FulfillmentCancelRefused with `reason` CANCEL_AFTER_ACKNOWLEDGEMENT);
           a rejection or an expiry cancels it (FulfillmentCancelled, never a
-          re-sourcing); no answer within `VENDOR_CANCEL_ANSWER_TTL` cancels it
-          (FulfillmentCancelled). `reason` is the request's reason.
+          re-sourcing); vendor-connectivity answers it with
+          PurchaseOrderCancelled (the group is cancelled, FulfillmentCancelled)
+          or PurchaseOrderCancelRefused (locked and refused, unless the
+          acceptance already did); no answer within `VENDOR_CANCEL_ANSWER_TTL`
+          cancels it (FulfillmentCancelled). `reason` is the request's reason.
+          Consumers: vendor-connectivity (AnswerCancelRequest, its ADR 0017).
         contentType: application/cloudevents+json
         tags:
           - name: assignment
@@ -14247,9 +14467,6 @@ operations:
                   withdrawnAt: '2026-10-22T19:01:00Z'
           x-parser-unique-object-id: order-sourcing-FulfillmentReleaseWithdrawn
         order-sourcing-FulfillmentCancelRequested:
-          x-no-consumer-reason: >-
-            ADR 0023: vendor-connectivity starts answering the cancel request in
-            a follow-up; until then the answer timeout cancels the group
           name: FulfillmentCancelRequested
           title: >-
             A cancel request for a vendor-released group waits for the vendor's
@@ -14269,9 +14486,13 @@ operations:
             decides. An acceptance locks the group and refuses the cancel
             (FulfillmentLocked and FulfillmentCancelRefused with `reason`
             CANCEL_AFTER_ACKNOWLEDGEMENT); a rejection or an expiry cancels it
-            (FulfillmentCancelled, never a re-sourcing); no answer within
+            (FulfillmentCancelled, never a re-sourcing); vendor-connectivity
+            answers it with PurchaseOrderCancelled (the group is cancelled,
+            FulfillmentCancelled) or PurchaseOrderCancelRefused (locked and
+            refused, unless the acceptance already did); no answer within
             `VENDOR_CANCEL_ANSWER_TTL` cancels it (FulfillmentCancelled).
-            `reason` is the request's reason.
+            `reason` is the request's reason. Consumers: vendor-connectivity
+            (AnswerCancelRequest, its ADR 0017).
           contentType: application/cloudevents+json
           tags:
             - name: assignment
@@ -21417,7 +21638,7 @@ operations:
   consumeVendorConnectivity:
     action: receive
     title: Consume vendor-connectivity events
-    summary: Consume 4 event type(s) of vendor-connectivity.
+    summary: Consume 6 event type(s) of vendor-connectivity.
     description: >-
       Idempotent on the CloudEvents `id` (inbox table processed_events, written
       in the same transaction as the effect); dispatch on the full `type`. A
@@ -21755,6 +21976,222 @@ operations:
                   nodeId: node-fc-ws-sor-01
                   ackBy: '2026-10-22T16:25:00Z'
           x-parser-unique-object-id: vendor-connectivity-PurchaseOrderExpired
+        vendor-connectivity-PurchaseOrderCancelled:
+          name: PurchaseOrderCancelled
+          title: The vendor cancelled a purchase order
+          summary: The vendor cancelled an ISSUED purchase order.
+          description: >-
+            `type` =
+            `com.retailnetwork.partner.vendor-connectivity.purchaseorder.PurchaseOrderCancelled`,
+            from vendor-connectivity (stream `events`). Fields relied on are
+            required; every other field is ignored. Use: AnswerCancelRequest
+            (granted, ADR 0023): while a cancel request is pending on
+            (`assignmentId`, `releaseNo`) the group is CANCELLED with the
+            request's reason (FulfillmentCancelled). Without a pending request
+            on that release (none made, already answered, another or no
+            `releaseNo`) it is logged and changes nothing.
+          contentType: application/cloudevents+json
+          tags:
+            - name: consumed
+          payload:
+            allOf:
+              - type: object
+                description: >-
+                  The CloudEvents 1.0 attributes this service relies on when
+                  consuming. Unknown attributes and unknown data fields are
+                  ignored.
+                required:
+                  - specversion
+                  - id
+                  - type
+                  - data
+                properties:
+                  specversion:
+                    type: string
+                    const: '1.0'
+                    x-parser-schema-id: <anonymous-schema-182>
+                  id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-183>
+                  source:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-184>
+                  type:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-185>
+                  subject:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-186>
+                  time:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-187>
+                  datacontenttype:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-188>
+                  dataschema:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-189>
+                  data:
+                    type: object
+                    x-parser-schema-id: <anonymous-schema-190>
+                x-parser-schema-id: ConsumedCloudEvent
+              - type: object
+                properties:
+                  data:
+                    type: object
+                    required:
+                      - assignmentId
+                    properties:
+                      poNumber:
+                        type: string
+                        x-parser-schema-id: <anonymous-schema-417>
+                      assignmentId:
+                        type: string
+                        x-parser-schema-id: <anonymous-schema-418>
+                      releaseNo:
+                        type: integer
+                        x-parser-schema-id: <anonymous-schema-419>
+                      reason:
+                        type: string
+                        x-parser-schema-id: <anonymous-schema-420>
+                    x-parser-schema-id: <anonymous-schema-416>
+                x-parser-schema-id: <anonymous-schema-415>
+            x-parser-schema-id: PurchaseOrderCancelledEvent
+          examples:
+            - name: PurchaseOrderCancelled
+              summary: >-
+                The vendor cancelled the purchase order a cancel request asked
+                about.
+              payload:
+                specversion: '1.0'
+                id: 9b2f4c1e-6a7d-4e0b-8f31-2c5d7a9e1b44
+                source: /retailnetwork/vendor-connectivity
+                type: >-
+                  com.retailnetwork.partner.vendor-connectivity.purchaseorder.PurchaseOrderCancelled
+                subject: po-55120
+                time: '2026-10-22T19:01:00Z'
+                datacontenttype: application/json
+                dataschema: >-
+                  urn:retailnetwork:vendor-connectivity:events:PurchaseOrderCancelled:v1
+                data:
+                  poNumber: po-55120
+                  assignmentId: asg-7f3c2d10
+                  releaseNo: 1
+                  reason: CUSTOMER_REQUEST
+          x-parser-unique-object-id: vendor-connectivity-PurchaseOrderCancelled
+        vendor-connectivity-PurchaseOrderCancelRefused:
+          name: PurchaseOrderCancelRefused
+          title: The vendor refused a cancel request
+          summary: >-
+            The vendor refused a cancel request on a purchase order it already
+            accepted.
+          description: >-
+            `type` =
+            `com.retailnetwork.partner.vendor-connectivity.purchaseorder.PurchaseOrderCancelRefused`,
+            from vendor-connectivity (stream `events`). Fields relied on are
+            required; every other field is ignored. Use: AnswerCancelRequest
+            (refused, ADR 0023). The refusal is final and only follows the
+            acceptance: a request still pending on (`assignmentId`, `releaseNo`)
+            locks the group and raises FulfillmentLocked and
+            FulfillmentCancelRefused (`reason` CANCEL_AFTER_ACKNOWLEDGEMENT);
+            when PurchaseOrderAccepted already did, or no request is pending on
+            that release, it is logged and changes nothing.
+          contentType: application/cloudevents+json
+          tags:
+            - name: consumed
+          payload:
+            allOf:
+              - type: object
+                description: >-
+                  The CloudEvents 1.0 attributes this service relies on when
+                  consuming. Unknown attributes and unknown data fields are
+                  ignored.
+                required:
+                  - specversion
+                  - id
+                  - type
+                  - data
+                properties:
+                  specversion:
+                    type: string
+                    const: '1.0'
+                    x-parser-schema-id: <anonymous-schema-182>
+                  id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-183>
+                  source:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-184>
+                  type:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-185>
+                  subject:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-186>
+                  time:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-187>
+                  datacontenttype:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-188>
+                  dataschema:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-189>
+                  data:
+                    type: object
+                    x-parser-schema-id: <anonymous-schema-190>
+                x-parser-schema-id: ConsumedCloudEvent
+              - type: object
+                properties:
+                  data:
+                    type: object
+                    required:
+                      - assignmentId
+                      - releaseNo
+                    properties:
+                      poNumber:
+                        type: string
+                        x-parser-schema-id: <anonymous-schema-423>
+                      assignmentId:
+                        type: string
+                        x-parser-schema-id: <anonymous-schema-424>
+                      releaseNo:
+                        type: integer
+                        x-parser-schema-id: <anonymous-schema-425>
+                      state:
+                        type: string
+                        x-parser-schema-id: <anonymous-schema-426>
+                      reasonCode:
+                        type: string
+                        x-parser-schema-id: <anonymous-schema-427>
+                    x-parser-schema-id: <anonymous-schema-422>
+                x-parser-schema-id: <anonymous-schema-421>
+            x-parser-schema-id: PurchaseOrderCancelRefusedEvent
+          examples:
+            - name: PurchaseOrderCancelRefused
+              summary: >-
+                The vendor had accepted the purchase order; the cancel request
+                is refused.
+              payload:
+                specversion: '1.0'
+                id: 2c7e9a41-5d3b-4f8e-a1c6-7b0d2e9f4a58
+                source: /retailnetwork/vendor-connectivity
+                type: >-
+                  com.retailnetwork.partner.vendor-connectivity.purchaseorder.PurchaseOrderCancelRefused
+                subject: po-55120
+                time: '2026-10-22T19:01:02Z'
+                datacontenttype: application/json
+                dataschema: >-
+                  urn:retailnetwork:vendor-connectivity:events:PurchaseOrderCancelRefused:v1
+                data:
+                  poNumber: po-55120
+                  assignmentId: asg-7f3c2d10
+                  releaseNo: 1
+                  state: ACCEPTED
+                  reasonCode: CANCEL_AFTER_ACKNOWLEDGEMENT
+          x-parser-unique-object-id: vendor-connectivity-PurchaseOrderCancelRefused
         vendor-connectivity-VendorShipmentConfirmed:
           name: VendorShipmentConfirmed
           title: The vendor confirmed shipment of an order
@@ -21822,25 +22259,25 @@ operations:
                     properties:
                       poNumber:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-417>
+                        x-parser-schema-id: <anonymous-schema-430>
                       assignmentId:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-418>
+                        x-parser-schema-id: <anonymous-schema-431>
                       nodeId:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-419>
+                        x-parser-schema-id: <anonymous-schema-432>
                       trackingNumbers:
                         type: array
                         items:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-421>
-                        x-parser-schema-id: <anonymous-schema-420>
+                          x-parser-schema-id: <anonymous-schema-434>
+                        x-parser-schema-id: <anonymous-schema-433>
                       shippedAt:
                         type: string
                         format: date-time
-                        x-parser-schema-id: <anonymous-schema-422>
-                    x-parser-schema-id: <anonymous-schema-416>
-                x-parser-schema-id: <anonymous-schema-415>
+                        x-parser-schema-id: <anonymous-schema-435>
+                    x-parser-schema-id: <anonymous-schema-429>
+                x-parser-schema-id: <anonymous-schema-428>
             x-parser-schema-id: VendorShipmentConfirmedEvent
           examples:
             - name: VendorShipmentConfirmed
@@ -22181,6 +22618,220 @@ operations:
                 nodeId: node-fc-ws-sor-01
                 ackBy: '2026-10-22T16:25:00Z'
         x-parser-unique-object-id: vendor-connectivity-PurchaseOrderExpired
+      - name: PurchaseOrderCancelled
+        title: The vendor cancelled a purchase order
+        summary: The vendor cancelled an ISSUED purchase order.
+        description: >-
+          `type` =
+          `com.retailnetwork.partner.vendor-connectivity.purchaseorder.PurchaseOrderCancelled`,
+          from vendor-connectivity (stream `events`). Fields relied on are
+          required; every other field is ignored. Use: AnswerCancelRequest
+          (granted, ADR 0023): while a cancel request is pending on
+          (`assignmentId`, `releaseNo`) the group is CANCELLED with the
+          request's reason (FulfillmentCancelled). Without a pending request on
+          that release (none made, already answered, another or no `releaseNo`)
+          it is logged and changes nothing.
+        contentType: application/cloudevents+json
+        tags:
+          - name: consumed
+        payload:
+          allOf:
+            - type: object
+              description: >-
+                The CloudEvents 1.0 attributes this service relies on when
+                consuming. Unknown attributes and unknown data fields are
+                ignored.
+              required:
+                - specversion
+                - id
+                - type
+                - data
+              properties:
+                specversion:
+                  type: string
+                  const: '1.0'
+                  x-parser-schema-id: <anonymous-schema-182>
+                id:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-183>
+                source:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-184>
+                type:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-185>
+                subject:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-186>
+                time:
+                  type: string
+                  format: date-time
+                  x-parser-schema-id: <anonymous-schema-187>
+                datacontenttype:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-188>
+                dataschema:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-189>
+                data:
+                  type: object
+                  x-parser-schema-id: <anonymous-schema-190>
+              x-parser-schema-id: ConsumedCloudEvent
+            - type: object
+              properties:
+                data:
+                  type: object
+                  required:
+                    - assignmentId
+                  properties:
+                    poNumber:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-417>
+                    assignmentId:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-418>
+                    releaseNo:
+                      type: integer
+                      x-parser-schema-id: <anonymous-schema-419>
+                    reason:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-420>
+                  x-parser-schema-id: <anonymous-schema-416>
+              x-parser-schema-id: <anonymous-schema-415>
+          x-parser-schema-id: PurchaseOrderCancelledEvent
+        examples:
+          - name: PurchaseOrderCancelled
+            summary: >-
+              The vendor cancelled the purchase order a cancel request asked
+              about.
+            payload:
+              specversion: '1.0'
+              id: 9b2f4c1e-6a7d-4e0b-8f31-2c5d7a9e1b44
+              source: /retailnetwork/vendor-connectivity
+              type: >-
+                com.retailnetwork.partner.vendor-connectivity.purchaseorder.PurchaseOrderCancelled
+              subject: po-55120
+              time: '2026-10-22T19:01:00Z'
+              datacontenttype: application/json
+              dataschema: >-
+                urn:retailnetwork:vendor-connectivity:events:PurchaseOrderCancelled:v1
+              data:
+                poNumber: po-55120
+                assignmentId: asg-7f3c2d10
+                releaseNo: 1
+                reason: CUSTOMER_REQUEST
+        x-parser-unique-object-id: vendor-connectivity-PurchaseOrderCancelled
+      - name: PurchaseOrderCancelRefused
+        title: The vendor refused a cancel request
+        summary: >-
+          The vendor refused a cancel request on a purchase order it already
+          accepted.
+        description: >-
+          `type` =
+          `com.retailnetwork.partner.vendor-connectivity.purchaseorder.PurchaseOrderCancelRefused`,
+          from vendor-connectivity (stream `events`). Fields relied on are
+          required; every other field is ignored. Use: AnswerCancelRequest
+          (refused, ADR 0023). The refusal is final and only follows the
+          acceptance: a request still pending on (`assignmentId`, `releaseNo`)
+          locks the group and raises FulfillmentLocked and
+          FulfillmentCancelRefused (`reason` CANCEL_AFTER_ACKNOWLEDGEMENT); when
+          PurchaseOrderAccepted already did, or no request is pending on that
+          release, it is logged and changes nothing.
+        contentType: application/cloudevents+json
+        tags:
+          - name: consumed
+        payload:
+          allOf:
+            - type: object
+              description: >-
+                The CloudEvents 1.0 attributes this service relies on when
+                consuming. Unknown attributes and unknown data fields are
+                ignored.
+              required:
+                - specversion
+                - id
+                - type
+                - data
+              properties:
+                specversion:
+                  type: string
+                  const: '1.0'
+                  x-parser-schema-id: <anonymous-schema-182>
+                id:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-183>
+                source:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-184>
+                type:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-185>
+                subject:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-186>
+                time:
+                  type: string
+                  format: date-time
+                  x-parser-schema-id: <anonymous-schema-187>
+                datacontenttype:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-188>
+                dataschema:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-189>
+                data:
+                  type: object
+                  x-parser-schema-id: <anonymous-schema-190>
+              x-parser-schema-id: ConsumedCloudEvent
+            - type: object
+              properties:
+                data:
+                  type: object
+                  required:
+                    - assignmentId
+                    - releaseNo
+                  properties:
+                    poNumber:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-423>
+                    assignmentId:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-424>
+                    releaseNo:
+                      type: integer
+                      x-parser-schema-id: <anonymous-schema-425>
+                    state:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-426>
+                    reasonCode:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-427>
+                  x-parser-schema-id: <anonymous-schema-422>
+              x-parser-schema-id: <anonymous-schema-421>
+          x-parser-schema-id: PurchaseOrderCancelRefusedEvent
+        examples:
+          - name: PurchaseOrderCancelRefused
+            summary: >-
+              The vendor had accepted the purchase order; the cancel request is
+              refused.
+            payload:
+              specversion: '1.0'
+              id: 2c7e9a41-5d3b-4f8e-a1c6-7b0d2e9f4a58
+              source: /retailnetwork/vendor-connectivity
+              type: >-
+                com.retailnetwork.partner.vendor-connectivity.purchaseorder.PurchaseOrderCancelRefused
+              subject: po-55120
+              time: '2026-10-22T19:01:02Z'
+              datacontenttype: application/json
+              dataschema: >-
+                urn:retailnetwork:vendor-connectivity:events:PurchaseOrderCancelRefused:v1
+              data:
+                poNumber: po-55120
+                assignmentId: asg-7f3c2d10
+                releaseNo: 1
+                state: ACCEPTED
+                reasonCode: CANCEL_AFTER_ACKNOWLEDGEMENT
+        x-parser-unique-object-id: vendor-connectivity-PurchaseOrderCancelRefused
       - name: VendorShipmentConfirmed
         title: The vendor confirmed shipment of an order
         summary: The vendor confirmed shipment of an order.
@@ -22247,25 +22898,25 @@ operations:
                   properties:
                     poNumber:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-417>
+                      x-parser-schema-id: <anonymous-schema-430>
                     assignmentId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-418>
+                      x-parser-schema-id: <anonymous-schema-431>
                     nodeId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-419>
+                      x-parser-schema-id: <anonymous-schema-432>
                     trackingNumbers:
                       type: array
                       items:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-421>
-                      x-parser-schema-id: <anonymous-schema-420>
+                        x-parser-schema-id: <anonymous-schema-434>
+                      x-parser-schema-id: <anonymous-schema-433>
                     shippedAt:
                       type: string
                       format: date-time
-                      x-parser-schema-id: <anonymous-schema-422>
-                  x-parser-schema-id: <anonymous-schema-416>
-              x-parser-schema-id: <anonymous-schema-415>
+                      x-parser-schema-id: <anonymous-schema-435>
+                  x-parser-schema-id: <anonymous-schema-429>
+              x-parser-schema-id: <anonymous-schema-428>
           x-parser-schema-id: VendorShipmentConfirmedEvent
         examples:
           - name: VendorShipmentConfirmed
@@ -24070,9 +24721,6 @@ components:
               reason: CANCEL_AFTER_LOCK
       x-parser-unique-object-id: order-sourcing-FulfillmentCancelRefused
     order-sourcing-FulfillmentCancelRequested:
-      x-no-consumer-reason: >-
-        ADR 0023: vendor-connectivity starts answering the cancel request in a
-        follow-up; until then the answer timeout cancels the group
       name: FulfillmentCancelRequested
       title: >-
         A cancel request for a vendor-released group waits for the vendor's
@@ -24092,8 +24740,12 @@ components:
         locks the group and refuses the cancel (FulfillmentLocked and
         FulfillmentCancelRefused with `reason` CANCEL_AFTER_ACKNOWLEDGEMENT); a
         rejection or an expiry cancels it (FulfillmentCancelled, never a
-        re-sourcing); no answer within `VENDOR_CANCEL_ANSWER_TTL` cancels it
-        (FulfillmentCancelled). `reason` is the request's reason.
+        re-sourcing); vendor-connectivity answers it with PurchaseOrderCancelled
+        (the group is cancelled, FulfillmentCancelled) or
+        PurchaseOrderCancelRefused (locked and refused, unless the acceptance
+        already did); no answer within `VENDOR_CANCEL_ANSWER_TTL` cancels it
+        (FulfillmentCancelled). `reason` is the request's reason. Consumers:
+        vendor-connectivity (AnswerCancelRequest, its ADR 0017).
       contentType: application/cloudevents+json
       tags:
         - name: assignment
@@ -28350,6 +29002,220 @@ components:
               nodeId: node-fc-ws-sor-01
               ackBy: '2026-10-22T16:25:00Z'
       x-parser-unique-object-id: vendor-connectivity-PurchaseOrderExpired
+    vendor-connectivity-PurchaseOrderCancelled:
+      name: PurchaseOrderCancelled
+      title: The vendor cancelled a purchase order
+      summary: The vendor cancelled an ISSUED purchase order.
+      description: >-
+        `type` =
+        `com.retailnetwork.partner.vendor-connectivity.purchaseorder.PurchaseOrderCancelled`,
+        from vendor-connectivity (stream `events`). Fields relied on are
+        required; every other field is ignored. Use: AnswerCancelRequest
+        (granted, ADR 0023): while a cancel request is pending on
+        (`assignmentId`, `releaseNo`) the group is CANCELLED with the request's
+        reason (FulfillmentCancelled). Without a pending request on that release
+        (none made, already answered, another or no `releaseNo`) it is logged
+        and changes nothing.
+      contentType: application/cloudevents+json
+      tags:
+        - name: consumed
+      payload:
+        allOf:
+          - type: object
+            description: >-
+              The CloudEvents 1.0 attributes this service relies on when
+              consuming. Unknown attributes and unknown data fields are ignored.
+            required:
+              - specversion
+              - id
+              - type
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-182>
+              id:
+                type: string
+                x-parser-schema-id: <anonymous-schema-183>
+              source:
+                type: string
+                x-parser-schema-id: <anonymous-schema-184>
+              type:
+                type: string
+                x-parser-schema-id: <anonymous-schema-185>
+              subject:
+                type: string
+                x-parser-schema-id: <anonymous-schema-186>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-187>
+              datacontenttype:
+                type: string
+                x-parser-schema-id: <anonymous-schema-188>
+              dataschema:
+                type: string
+                x-parser-schema-id: <anonymous-schema-189>
+              data:
+                type: object
+                x-parser-schema-id: <anonymous-schema-190>
+            x-parser-schema-id: ConsumedCloudEvent
+          - type: object
+            properties:
+              data:
+                type: object
+                required:
+                  - assignmentId
+                properties:
+                  poNumber:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-417>
+                  assignmentId:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-418>
+                  releaseNo:
+                    type: integer
+                    x-parser-schema-id: <anonymous-schema-419>
+                  reason:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-420>
+                x-parser-schema-id: <anonymous-schema-416>
+            x-parser-schema-id: <anonymous-schema-415>
+        x-parser-schema-id: PurchaseOrderCancelledEvent
+      examples:
+        - name: PurchaseOrderCancelled
+          summary: >-
+            The vendor cancelled the purchase order a cancel request asked
+            about.
+          payload:
+            specversion: '1.0'
+            id: 9b2f4c1e-6a7d-4e0b-8f31-2c5d7a9e1b44
+            source: /retailnetwork/vendor-connectivity
+            type: >-
+              com.retailnetwork.partner.vendor-connectivity.purchaseorder.PurchaseOrderCancelled
+            subject: po-55120
+            time: '2026-10-22T19:01:00Z'
+            datacontenttype: application/json
+            dataschema: >-
+              urn:retailnetwork:vendor-connectivity:events:PurchaseOrderCancelled:v1
+            data:
+              poNumber: po-55120
+              assignmentId: asg-7f3c2d10
+              releaseNo: 1
+              reason: CUSTOMER_REQUEST
+      x-parser-unique-object-id: vendor-connectivity-PurchaseOrderCancelled
+    vendor-connectivity-PurchaseOrderCancelRefused:
+      name: PurchaseOrderCancelRefused
+      title: The vendor refused a cancel request
+      summary: >-
+        The vendor refused a cancel request on a purchase order it already
+        accepted.
+      description: >-
+        `type` =
+        `com.retailnetwork.partner.vendor-connectivity.purchaseorder.PurchaseOrderCancelRefused`,
+        from vendor-connectivity (stream `events`). Fields relied on are
+        required; every other field is ignored. Use: AnswerCancelRequest
+        (refused, ADR 0023). The refusal is final and only follows the
+        acceptance: a request still pending on (`assignmentId`, `releaseNo`)
+        locks the group and raises FulfillmentLocked and
+        FulfillmentCancelRefused (`reason` CANCEL_AFTER_ACKNOWLEDGEMENT); when
+        PurchaseOrderAccepted already did, or no request is pending on that
+        release, it is logged and changes nothing.
+      contentType: application/cloudevents+json
+      tags:
+        - name: consumed
+      payload:
+        allOf:
+          - type: object
+            description: >-
+              The CloudEvents 1.0 attributes this service relies on when
+              consuming. Unknown attributes and unknown data fields are ignored.
+            required:
+              - specversion
+              - id
+              - type
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-182>
+              id:
+                type: string
+                x-parser-schema-id: <anonymous-schema-183>
+              source:
+                type: string
+                x-parser-schema-id: <anonymous-schema-184>
+              type:
+                type: string
+                x-parser-schema-id: <anonymous-schema-185>
+              subject:
+                type: string
+                x-parser-schema-id: <anonymous-schema-186>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-187>
+              datacontenttype:
+                type: string
+                x-parser-schema-id: <anonymous-schema-188>
+              dataschema:
+                type: string
+                x-parser-schema-id: <anonymous-schema-189>
+              data:
+                type: object
+                x-parser-schema-id: <anonymous-schema-190>
+            x-parser-schema-id: ConsumedCloudEvent
+          - type: object
+            properties:
+              data:
+                type: object
+                required:
+                  - assignmentId
+                  - releaseNo
+                properties:
+                  poNumber:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-423>
+                  assignmentId:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-424>
+                  releaseNo:
+                    type: integer
+                    x-parser-schema-id: <anonymous-schema-425>
+                  state:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-426>
+                  reasonCode:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-427>
+                x-parser-schema-id: <anonymous-schema-422>
+            x-parser-schema-id: <anonymous-schema-421>
+        x-parser-schema-id: PurchaseOrderCancelRefusedEvent
+      examples:
+        - name: PurchaseOrderCancelRefused
+          summary: >-
+            The vendor had accepted the purchase order; the cancel request is
+            refused.
+          payload:
+            specversion: '1.0'
+            id: 2c7e9a41-5d3b-4f8e-a1c6-7b0d2e9f4a58
+            source: /retailnetwork/vendor-connectivity
+            type: >-
+              com.retailnetwork.partner.vendor-connectivity.purchaseorder.PurchaseOrderCancelRefused
+            subject: po-55120
+            time: '2026-10-22T19:01:02Z'
+            datacontenttype: application/json
+            dataschema: >-
+              urn:retailnetwork:vendor-connectivity:events:PurchaseOrderCancelRefused:v1
+            data:
+              poNumber: po-55120
+              assignmentId: asg-7f3c2d10
+              releaseNo: 1
+              state: ACCEPTED
+              reasonCode: CANCEL_AFTER_ACKNOWLEDGEMENT
+      x-parser-unique-object-id: vendor-connectivity-PurchaseOrderCancelRefused
     vendor-connectivity-VendorShipmentConfirmed:
       name: VendorShipmentConfirmed
       title: The vendor confirmed shipment of an order
@@ -28416,25 +29282,25 @@ components:
                 properties:
                   poNumber:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-417>
+                    x-parser-schema-id: <anonymous-schema-430>
                   assignmentId:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-418>
+                    x-parser-schema-id: <anonymous-schema-431>
                   nodeId:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-419>
+                    x-parser-schema-id: <anonymous-schema-432>
                   trackingNumbers:
                     type: array
                     items:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-421>
-                    x-parser-schema-id: <anonymous-schema-420>
+                      x-parser-schema-id: <anonymous-schema-434>
+                    x-parser-schema-id: <anonymous-schema-433>
                   shippedAt:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-422>
-                x-parser-schema-id: <anonymous-schema-416>
-            x-parser-schema-id: <anonymous-schema-415>
+                    x-parser-schema-id: <anonymous-schema-435>
+                x-parser-schema-id: <anonymous-schema-429>
+            x-parser-schema-id: <anonymous-schema-428>
         x-parser-schema-id: VendorShipmentConfirmedEvent
       examples:
         - name: VendorShipmentConfirmed
@@ -32580,6 +33446,138 @@ components:
               x-parser-schema-id: <anonymous-schema-401>
           x-parser-schema-id: <anonymous-schema-400>
       x-parser-schema-id: PurchaseOrderRejectedEvent
+    PurchaseOrderCancelledEvent:
+      allOf:
+        - type: object
+          description: >-
+            The CloudEvents 1.0 attributes this service relies on when
+            consuming. Unknown attributes and unknown data fields are ignored.
+          required:
+            - specversion
+            - id
+            - type
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-182>
+            id:
+              type: string
+              x-parser-schema-id: <anonymous-schema-183>
+            source:
+              type: string
+              x-parser-schema-id: <anonymous-schema-184>
+            type:
+              type: string
+              x-parser-schema-id: <anonymous-schema-185>
+            subject:
+              type: string
+              x-parser-schema-id: <anonymous-schema-186>
+            time:
+              type: string
+              format: date-time
+              x-parser-schema-id: <anonymous-schema-187>
+            datacontenttype:
+              type: string
+              x-parser-schema-id: <anonymous-schema-188>
+            dataschema:
+              type: string
+              x-parser-schema-id: <anonymous-schema-189>
+            data:
+              type: object
+              x-parser-schema-id: <anonymous-schema-190>
+          x-parser-schema-id: ConsumedCloudEvent
+        - type: object
+          properties:
+            data:
+              type: object
+              required:
+                - assignmentId
+              properties:
+                poNumber:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-417>
+                assignmentId:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-418>
+                releaseNo:
+                  type: integer
+                  x-parser-schema-id: <anonymous-schema-419>
+                reason:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-420>
+              x-parser-schema-id: <anonymous-schema-416>
+          x-parser-schema-id: <anonymous-schema-415>
+      x-parser-schema-id: PurchaseOrderCancelledEvent
+    PurchaseOrderCancelRefusedEvent:
+      allOf:
+        - type: object
+          description: >-
+            The CloudEvents 1.0 attributes this service relies on when
+            consuming. Unknown attributes and unknown data fields are ignored.
+          required:
+            - specversion
+            - id
+            - type
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-182>
+            id:
+              type: string
+              x-parser-schema-id: <anonymous-schema-183>
+            source:
+              type: string
+              x-parser-schema-id: <anonymous-schema-184>
+            type:
+              type: string
+              x-parser-schema-id: <anonymous-schema-185>
+            subject:
+              type: string
+              x-parser-schema-id: <anonymous-schema-186>
+            time:
+              type: string
+              format: date-time
+              x-parser-schema-id: <anonymous-schema-187>
+            datacontenttype:
+              type: string
+              x-parser-schema-id: <anonymous-schema-188>
+            dataschema:
+              type: string
+              x-parser-schema-id: <anonymous-schema-189>
+            data:
+              type: object
+              x-parser-schema-id: <anonymous-schema-190>
+          x-parser-schema-id: ConsumedCloudEvent
+        - type: object
+          properties:
+            data:
+              type: object
+              required:
+                - assignmentId
+                - releaseNo
+              properties:
+                poNumber:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-423>
+                assignmentId:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-424>
+                releaseNo:
+                  type: integer
+                  x-parser-schema-id: <anonymous-schema-425>
+                state:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-426>
+                reasonCode:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-427>
+              x-parser-schema-id: <anonymous-schema-422>
+          x-parser-schema-id: <anonymous-schema-421>
+      x-parser-schema-id: PurchaseOrderCancelRefusedEvent
     PurchaseOrderExpiredEvent:
       allOf:
         - type: object
@@ -32702,25 +33700,25 @@ components:
               properties:
                 poNumber:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-417>
+                  x-parser-schema-id: <anonymous-schema-430>
                 assignmentId:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-418>
+                  x-parser-schema-id: <anonymous-schema-431>
                 nodeId:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-419>
+                  x-parser-schema-id: <anonymous-schema-432>
                 trackingNumbers:
                   type: array
                   items:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-421>
-                  x-parser-schema-id: <anonymous-schema-420>
+                    x-parser-schema-id: <anonymous-schema-434>
+                  x-parser-schema-id: <anonymous-schema-433>
                 shippedAt:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-422>
-              x-parser-schema-id: <anonymous-schema-416>
-          x-parser-schema-id: <anonymous-schema-415>
+                  x-parser-schema-id: <anonymous-schema-435>
+              x-parser-schema-id: <anonymous-schema-429>
+          x-parser-schema-id: <anonymous-schema-428>
       x-parser-schema-id: VendorShipmentConfirmedEvent
 x-parser-spec-parsed: true
 x-parser-api-version: 3
