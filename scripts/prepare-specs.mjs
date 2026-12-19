@@ -45,6 +45,9 @@
 //                 as title, so page names and the sidebar keep reading `ReturnAuthorized`.
 //                 Applies to every context, both AsyncAPI versions (2.6: `messageId`;
 //                 3.0: the message keys, whose names ARE the ids).
+//  9. examples    A consumer's re-declaration of a foreign message drops its examples when the
+//                 producer's own declaration carries some: the producer's page shows the
+//                 producer's examples only (see dropConsumerExamples below).
 import fs from 'node:fs';
 import path from 'node:path';
 import { load, dump } from 'js-yaml';
@@ -316,6 +319,40 @@ function normalise(ctx, doc) {
   for (const key of Object.keys(messages)) namespace(key, ctx);
 }
 
+// (9) examples   generator-asyncapi writes every declaration's examples into the ONE page of
+//                 the (namespaced) message id, as `<example name>.json`. A consumer that
+//                 re-declares a foreign message therefore adds its own example files to the
+//                 producer's page, and the fleet names examples in both cases
+//                 (`PurchaseOrderCancelRefused` in order-sourcing, `purchaseOrderCancelRefused`
+//                 in vendor-connectivity): two files that differ only by case, which collide on
+//                 case-insensitive file systems (macOS) and silently overwrite each other when the
+//                 names are equal. The producer owns the page, so its examples are the page's
+//                 examples: a consumer declaration drops its examples whenever the producer's own
+//                 declaration of that id carries examples (a consumer's example stays only when
+//                 the producer documents none). postgenerate's dedupe-example-case.mjs stays the net for
+//                 an id whose own name changes case between spec versions.
+const messageDefs = (ctx, doc) =>
+  Object.entries(doc.components?.messages ?? {})
+    .filter(([, msg]) => msg && typeof msg === 'object' && !msg.$ref)
+    .map(([key, msg]) => [isV2(doc) ? msg.messageId : key, msg]);
+const idOwner = (id) =>
+  Object.keys(CONTEXTS)
+    .filter((c) => String(id).startsWith(`${c}-`))
+    .sort((a, b) => b.length - a.length)[0];
+function dropConsumerExamples() {
+  const producerHasExamples = new Set();
+  for (const ctx of specDirs) {
+    for (const [id, msg] of messageDefs(ctx, docs[ctx])) {
+      if (idOwner(id) === ctx && Array.isArray(msg.examples) && msg.examples.length) producerHasExamples.add(id);
+    }
+  }
+  for (const ctx of specDirs) {
+    for (const [id, msg] of messageDefs(ctx, docs[ctx])) {
+      if (idOwner(id) !== ctx && producerHasExamples.has(id)) delete msg.examples;
+    }
+  }
+}
+
 fs.rmSync(OUT, { recursive: true, force: true });
 for (const ctx of specDirs) {
   fs.mkdirSync(path.join(OUT, ctx), { recursive: true });
@@ -329,6 +366,9 @@ for (const ctx of specDirs) {
     fs.writeFileSync(target, dump(api, { lineWidth: -1, noRefs: true }));
   }
   normalise(ctx, docs[ctx]);
+}
+dropConsumerExamples();
+for (const ctx of specDirs) {
   fs.writeFileSync(path.join(OUT, ctx, 'asyncapi.yaml'), dump(docs[ctx], { lineWidth: -1, noRefs: true }));
 }
 console.log(`prepared ${Object.keys(docs).length} contexts into ${OUT}/`);
