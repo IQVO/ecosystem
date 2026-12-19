@@ -6,6 +6,7 @@ install:
 	npm ci
 lint:
 	bash scripts/check-case-collisions.sh
+	node --test scripts/dedupe-example-case.test.mjs
 	npm run lint
 build:
 	npm run build
