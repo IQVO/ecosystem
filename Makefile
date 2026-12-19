@@ -5,6 +5,7 @@ help:
 install:
 	npm ci
 lint:
+	bash scripts/check-case-collisions.sh
 	npm run lint
 build:
 	npm run build
