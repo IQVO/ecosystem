@@ -1,0 +1,2286 @@
+openapi: 3.1.0
+info:
+  title: workforce-scheduling API
+  version: 1.0.0
+  description: |
+    The shift calendar of the `workforce-scheduling` bounded context (ADR 0005, ADR 0008): the **shift patterns** a
+    site defines (a name, a zone, weekdays, a start and an end, planned breaks) and the **scheduled shifts** dated from
+    them or declared one by one. A scheduled shift is identified by `scheduled_shift_id`, a UUIDv7 minted only here
+    (ADR 0002), and by its natural key (site, local date, shift code), which it keeps for ever, cancelled or not.
+
+    Dates are `YYYY-MM-DD` local dates of the site, clock times `HH:MM`, instants RFC 3339 with their offset. A shift
+    never changes day: rescheduling moves its window within the same local date. A cancelled shift cannot be
+    rescheduled. A range of dates is scheduled all or nothing.
+
+    The **work profiles** (ADR 0010, ADR 0011): one profile per associate, an opaque id with no name, contact detail or pay,
+    holding the home site, the employment type, the contracted weekly minutes, the end of an agency engagement and the
+    **qualifications** the associate holds, each valid between two days (both inclusive). A qualification expires by its
+    dates: nothing happens when a window ends and a listing or a read compares the day. Granting and revoking are command
+    resources (`/qualifications`, `/qualification-revocations`) so a name with any character never travels in a path. A
+    grant and a revoke raise the events of `apis/asyncapi.yaml`. No route deletes a profile.
+
+    The **work rules** (ADR 0012): one policy per site, `PUT /sites/{site}/work-rules`, with the longest shift, the
+    shortest rest between two shifts, the most minutes in a week, the most days in a row and the notice inside which an
+    amendment of a published schedule is late. The longest shift is at most 960 minutes, the 16 hour ceiling of the shift calendar, so a policy only
+    narrows what the calendar accepts: creating a shift, scheduling a range and rescheduling a shift over the limit
+    are `422 shift-exceeds-site-maximum`. Defining or redefining a pattern is not judged (the policy can change after
+    the pattern; the check bites when a shift is scheduled), and a tighter policy never touches the shifts already
+    scheduled. A policy is replaced, never removed: there is no DELETE. Every definition and change raises
+    `WorkRulePolicyChanged`. The longest shift is enforced by the shift calendar and the other four values by the work schedules (ADR 0013).
+
+    The **work schedules** (ADR 0013): the roster of one site for a period of 1 to 42 days. A schedule is a `DRAFT` the planner
+    fills in private (assigning and unassigning raise nothing), then it is published all or nothing (`PUBLISHED` is
+    terminal) and amended after: every assignment of a publication, and every one added after it, raises
+    `AssociateScheduled`, every removal `AssociateUnscheduled` and the publication `SchedulePublished`. An amendment inside
+    the `publish_notice_days` of the site's work rules is flagged `late` and counted. The rules of the work rules are enforced
+    when an associate is assigned and again when the schedule is published; a shift the calendar cancels afterwards leaves its
+    assignments in the roster, counted, for the planner to remove. Time off is not a concept of the service yet.
+
+    The **coverage** (ADR 0014): for each scheduled shift and process path a labour plan of warehouse-planning names, the heads the
+    plan requires against the heads of the published schedules, read-only. The plans arrive as events and are kept in a local
+    copy; a plan that names no scheduled shift is only listed (`/coverage/unmatched`) until the shift key is adopted fleet-wide.
+
+    Every `POST` and `PUT` is idempotent: send an `Idempotency-Key` (1 to 128 printable ASCII characters); a replay
+    carries `Idempotency-Replayed: true` and is byte-identical to the first answer; the same key with another request
+    is `409 idempotency-key-reused`. A retried request is answered from the store only when its first answer is final
+    for it: successes and FINAL refusals replay for 24 hours; a RETRYABLE refusal (`concurrent-update`, `not-found`,
+    `profile-not-found`, `work-rules-not-found`, `no-change`, `pattern-does-not-run`, `shift-exceeds-site-maximum`, `qualification-not-held`, `too-many-qualifications`, `work-schedule-not-found`, `coverage-not-found`, `already-assigned`, `not-assigned`, `too-many-assignments`, `associate-double-booked`, and every rule a schedule refuses an assignment or a publication for) is not stored, the key is released and the retry executes again. A `5xx` is
+    never stored. Lists are keyset paged (`limit`, `cursor`) and answer `{items, nextCursor}`. Errors are RFC 7807
+    problem documents with `type = https://errors.workforce-scheduling.warehouse-systems.dev/<slug>`. A transient
+    database refusal (serialization failure, statement timeout, a connection that cannot be made or was lost, a server
+    shutting down, too many connections) is `503 temporarily-unavailable` with `Retry-After`; send the same request again.
+    A body is at most 64 KiB (`413 payload-too-large`) and must be `application/json` (`415 unsupported-media-type`); a
+    duplicate member of a JSON object is not detected (the last one wins). Every answer carries `Cache-Control: no-store` and
+    `X-Content-Type-Options: nosniff`. Answers kept under an `Idempotency-Key` are purged after the 24 hour window. There is no authentication layer (fleet decision 2026-09-11).
+  contact:
+    name: workforce-scheduling maintainers
+    url: https://github.com/IQVO/workforce-scheduling
+  license:
+    name: UNLICENSED
+servers:
+  - url: http://localhost:8080
+    description: Local development
+tags:
+  - name: Shift patterns
+    description: The weekly shape of a shift at a site, keyed by its shift code.
+  - name: Scheduled shifts
+    description: Dated shifts, scheduled from a pattern or declared one by one.
+  - name: Work profiles
+    description: The work profile of an associate, its contract and the qualifications it holds with their dates.
+  - name: Work schedules
+    description: The roster of a site for a period of up to 42 days, drafted in private and published all or nothing, then amended.
+  - name: Coverage
+    description: The heads a labour plan requires per scheduled shift and process path against the heads of the published schedules, and the plans that name no scheduled shift.
+  - name: Work rules
+    description: "The work rule policy of a site. max_shift_minutes is enforced by the shift calendar; the rest, weekly minutes and days in a row by the work schedules, when an associate is assigned and when a schedule is published; publish_notice_days decides which amendments of a published schedule are late."
+  - name: Health
+    description: Liveness, readiness and metrics probes.
+
+paths:
+  /sites/{site}/shift-patterns:
+    post:
+      operationId: definePattern
+      summary: Define a shift pattern
+      description: |
+        Defines a pattern at version 1. A site and shift code that already have a pattern, retired or not, are
+        `409 pattern-already-defined`: redefine it instead. Requires an `Idempotency-Key`. The answer carries the
+        `Location` of the new pattern.
+      tags: [Shift patterns]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DefinePatternRequest"
+            example:
+              code: DAY
+              name: Day shift
+              zone: Europe/Lisbon
+              weekdays: [MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY]
+              start: "06:00"
+              end: "14:00"
+              crosses_midnight: false
+              breaks: [{ offset_minutes: 240, minutes: 30, paid: false }]
+      responses:
+        "201":
+          description: The pattern is defined.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+            Location:
+              $ref: "#/components/headers/Location"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShiftPattern"
+              example:
+                site: WH1
+                code: DAY
+                name: Day shift
+                zone: Europe/Lisbon
+                weekdays: [MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY]
+                start: "06:00"
+                end: "14:00"
+                crosses_midnight: false
+                breaks: [{ offset_minutes: 240, minutes: 30, paid: false }]
+                status: ACTIVE
+                version: 1
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+    get:
+      operationId: listPatterns
+      summary: List the shift patterns of a site
+      description: |
+        Lists the patterns of a site ordered by shift code (bytewise); retired ones only with `include_retired=true`.
+        A site with none answers `200` with `{"items": []}`. A site holds a few dozen patterns at most, so the whole
+        set is one view and is not paged.
+      tags: [Shift patterns]
+      x-pagination-exempt: view
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - name: include_retired
+          in: query
+          required: false
+          description: Include retired patterns.
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: The patterns of the site.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShiftPatternList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /sites/{site}/shift-patterns/{code}:
+    get:
+      operationId: getPattern
+      summary: Get a shift pattern
+      description: Returns one pattern, retired or not.
+      tags: [Shift patterns]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - $ref: "#/components/parameters/Code"
+      responses:
+        "200":
+          description: The pattern.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShiftPattern"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+    put:
+      operationId: redefinePattern
+      summary: Redefine a shift pattern
+      description: |
+        Replaces every definable field of the pattern (a full replace, not a patch) and bumps its version. A
+        redefinition identical to the current one succeeds and bumps the version too. Shifts already scheduled keep
+        what they were built from. A retired pattern is `409 pattern-retired`. Requires an `Idempotency-Key`.
+      tags: [Shift patterns]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - $ref: "#/components/parameters/Code"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RedefinePatternRequest"
+      responses:
+        "200":
+          description: The pattern is redefined.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShiftPattern"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /sites/{site}/shift-patterns/{code}/retirements:
+    post:
+      operationId: retirePattern
+      summary: Retire a shift pattern
+      description: |
+        Retires the pattern: it stays readable and produces no new shifts. The request has no body. Retiring a
+        retired pattern is `409 pattern-retired`. Requires an `Idempotency-Key`. The answer is the pattern (`200`):
+        a retirement is a state change of an existing resource, like a lift or a suspension elsewhere in the fleet.
+      tags: [Shift patterns]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - $ref: "#/components/parameters/Code"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: The pattern is retired.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShiftPattern"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /sites/{site}/shift-patterns/{code}/schedulings:
+    post:
+      operationId: scheduleRange
+      summary: Schedule a pattern over a range of dates
+      description: |
+        Schedules every occurrence of the pattern in the inclusive range `from`..`to` (at most 92 days) in ONE
+        unit of work: all of them or none. A date that already has a shift on that site and code, cancelled or not,
+        is skipped and listed in `skipped`. A date the pattern cannot produce (a wall-clock time a daylight saving
+        change skips) refuses the whole range and nothing is saved. A retired pattern is `409 pattern-retired`.
+        Requires an `Idempotency-Key`.
+      tags: [Scheduled shifts]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - $ref: "#/components/parameters/Code"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScheduleRangeRequest"
+            example: { from: "2026-12-21", to: "2026-12-27" }
+      responses:
+        "201":
+          description: The range is scheduled.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduledRange"
+              example:
+                created: []
+                skipped: ["2026-12-22"]
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /sites/{site}/scheduled-shifts:
+    post:
+      operationId: createShift
+      summary: Schedule a shift
+      description: |
+        Creates one scheduled shift. With `pattern_code` and `date` it schedules the pattern's occurrence on that
+        date (the pattern must run on that weekday and not be retired). Without `pattern_code` it declares a
+        one-off shift: `code`, `date`, `start`, `end` and optional `breaks`. The two shapes never mix: a body that
+        names `pattern_code` together with `code`, `start`, `end` or `breaks`, or names neither `pattern_code` nor
+        `code`, is `422 invalid-shift-request`. A shift on that site, date and code that exists, cancelled or not, is
+        `409 shift-already-scheduled`. Requires an `Idempotency-Key`. The answer carries the `Location` of the shift.
+      tags: [Scheduled shifts]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateShiftRequest"
+            examples:
+              fromPattern:
+                summary: The occurrence of a pattern
+                value: { pattern_code: DAY, date: "2026-12-21" }
+              oneOff:
+                summary: A one-off shift
+                value: { code: EXTRA, date: "2026-12-21", start: "2026-12-21T18:00:00+00:00", end: "2026-12-21T22:00:00+00:00" }
+      responses:
+        "201":
+          description: The shift is scheduled.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+            Location:
+              $ref: "#/components/headers/Location"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduledShift"
+              example:
+                scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-000000000001
+                site: WH1
+                date: "2026-12-21"
+                code: DAY
+                start: "2026-12-21T06:00:00Z"
+                end: "2026-12-21T14:00:00Z"
+                breaks: [{ offset_minutes: 240, minutes: 30, paid: false }]
+                status: SCHEDULED
+                pattern_version: 1
+                version: 1
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+    get:
+      operationId: listShifts
+      summary: List the scheduled shifts of a site
+      description: |
+        Lists shifts ordered by local date, start instant and id, ascending, one page at a time (`limit`, `cursor`;
+        keyset). The default page is 100 shifts and the largest 500. `from` and `to` are inclusive local dates. An empty
+        result is `200` with `{"items": []}`. Every filter must be repeated on every page request.
+      tags: [Scheduled shifts]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - name: from
+          in: query
+          required: false
+          description: First local date, inclusive.
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          required: false
+          description: Last local date, inclusive.
+          schema: { type: string, format: date }
+        - name: code
+          in: query
+          required: false
+          description: Narrow to one shift code.
+          schema: { type: string }
+        - name: status
+          in: query
+          required: false
+          description: Narrow to one status.
+          schema: { $ref: "#/components/schemas/ShiftStatus" }
+        - name: limit
+          in: query
+          required: false
+          description: Page size, 1 to 500 (default 100).
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: cursor
+          in: query
+          required: false
+          description: The `nextCursor` of the previous page.
+          schema: { type: string }
+      responses:
+        "200":
+          description: One page of shifts.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduledShiftPage"
+              example:
+                items:
+                  - scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-000000000001
+                    site: WH1
+                    date: "2026-12-21"
+                    code: DAY
+                    start: "2026-12-21T06:00:00Z"
+                    end: "2026-12-21T14:00:00Z"
+                    breaks: []
+                    status: SCHEDULED
+                    version: 1
+                nextCursor: eyJkIjoiMjAyNi0xMi0yMSJ9
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /scheduled-shifts/{id}:
+    get:
+      operationId: getShift
+      summary: Get a scheduled shift
+      description: Returns one scheduled shift by its `scheduled_shift_id`.
+      tags: [Scheduled shifts]
+      parameters:
+        - $ref: "#/components/parameters/ShiftId"
+      responses:
+        "200":
+          description: The shift.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduledShift"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /scheduled-shifts/{id}/reschedules:
+    post:
+      operationId: rescheduleShift
+      summary: Reschedule a shift
+      description: |
+        Gives a shift that has not started a new window and breaks on the same local date. A window on another
+        day is `409 shift-date-changed` (a shift never moves to another day: cancel it and schedule another); a
+        cancelled shift is `409 shift-cancelled`; one that has started is `409 shift-started`; the window and breaks
+        the shift already has are `409 no-change`. Requires an `Idempotency-Key`.
+      tags: [Scheduled shifts]
+      parameters:
+        - $ref: "#/components/parameters/ShiftId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RescheduleRequest"
+      responses:
+        "200":
+          description: The shift is rescheduled.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduledShift"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /scheduled-shifts/{id}/cancellations:
+    post:
+      operationId: cancelShift
+      summary: Cancel a shift
+      description: |
+        Cancels a shift with a reason code (upper case, 2 to 40 characters of `A-Z`, `0-9` and `_`, starting with
+        a letter; a code, never free text). A shift keeps its natural key once cancelled. A cancelled shift is
+        `409 shift-already-cancelled`, one that has ended `409 shift-ended`. Requires an `Idempotency-Key`.
+      tags: [Scheduled shifts]
+      parameters:
+        - $ref: "#/components/parameters/ShiftId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CancelRequest"
+            example: { reason: SITE_CLOSED }
+      responses:
+        "200":
+          description: The shift is cancelled.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScheduledShift"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /sites/{site}/work-rules:
+    put:
+      operationId: setWorkRules
+      summary: Define or replace the work rules of a site
+      description: |
+        Sets the five values of the site's policy together: `201` when the site had no policy (the `Location` is the
+        policy), `200` when it had one and the values are replaced. The body always carries all five values; one it
+        leaves out is `422 invalid-work-rules`, which names every offending field. The longest shift is 60 to 960
+        minutes (never above the 16 hour calendar ceiling), the rest 0 to 2880, the weekly cap 60 to 10080 and not
+        below the longest shift, the days in a row 1 to 31 and the publication notice 0 to 60 days. Values equal to
+        the stored ones are `409 no-change` (RETRYABLE) and raise nothing. Two first definitions racing: one is `201`
+        and the other runs after it as a change, so it is `200` (or `409 no-change` when its values equal the
+        winner's); `409 concurrent-update` (RETRYABLE) is left for the rare request that loses that second attempt
+        too. Raises `WorkRulePolicyChanged` (the first definition and every change are the same event).
+
+        `max_shift_minutes` is enforced by the shift calendar: a tighter limit does not touch the shifts already
+        scheduled and applies to the shifts created, scheduled or rescheduled after it. The rest, the weekly minutes and
+        the days in a row are enforced by the work schedules (ADR 0013) when an associate is assigned and when a schedule
+        is published, and the notice days decide which amendments of a published schedule are late.
+        Requires an `Idempotency-Key`.
+      tags: [Work rules]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetWorkRulesRequest"
+            example: { max_shift_minutes: 600, min_rest_minutes: 660, max_weekly_minutes: 2880, max_consecutive_days: 6, publish_notice_days: 14 }
+      responses:
+        "201":
+          description: The site had no policy; it is defined at version 1.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+            Location:
+              $ref: "#/components/headers/Location"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkRules"
+        "200":
+          description: The site had a policy and its values are replaced.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkRules"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "409":
+          $ref: "#/components/responses/WorkRulesConflict"
+        "422":
+          $ref: "#/components/responses/WorkRulesUnprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+    get:
+      operationId: getWorkRules
+      summary: Get the work rules of a site
+      description: "Returns the policy of one site, or `404 work-rules-not-found` (RETRYABLE: a later request may define it). A site without a policy is limited by the calendar ceiling alone."
+      tags: [Work rules]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+      responses:
+        "200":
+          description: The policy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkRules"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/WorkRulesNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /work-rules:
+    get:
+      operationId: listWorkRules
+      summary: List the work rules of every site
+      description: |
+        Lists the policies ordered by site (byte order, so `WH1` comes before `wh1`), one page at a time (`limit`,
+        `cursor`; keyset). The default page is 100 policies and the largest 500. An empty result is `200` with
+        `{"items": []}`. There is no route that removes a policy.
+      tags: [Work rules]
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Page size, 1 to 500 (default 100).
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: cursor
+          in: query
+          required: false
+          description: The `nextCursor` of the previous page.
+          schema: { type: string }
+      responses:
+        "200":
+          description: One page of policies.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkRulesPage"
+              example:
+                items:
+                  - site: WH1
+                    max_shift_minutes: 600
+                    min_rest_minutes: 660
+                    max_weekly_minutes: 2880
+                    max_consecutive_days: 6
+                    publish_notice_days: 14
+                    version: 1
+                    defined_at: "2026-12-01T12:00:00Z"
+                    updated_at: "2026-12-01T12:00:00Z"
+                nextCursor: eyJzIjoi...In0
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /work-profiles:
+    post:
+      operationId: registerProfile
+      summary: Register a work profile
+      description: |
+        Registers the work profile of an associate at version 1: the home site, the employment type (`EMPLOYEE` or
+        `AGENCY`), the contracted weekly minutes (0 to 4200) and, for an agency worker only, the day the engagement
+        ends. `associate_id` is an opaque id (1 to 64 bytes of valid UTF-8, no control character, no surrounding
+        whitespace, no U+FFFD); no name, contact detail or pay is ever stored. An associate that has a profile is
+        `409 profile-exists`. Registering raises no event. There is no way to delete a profile. Requires an
+        `Idempotency-Key`. The answer carries the `Location` of the profile.
+      tags: [Work profiles]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterProfileRequest"
+            examples:
+              employee:
+                summary: A directly employed associate
+                value: { associate_id: EMP-1042, home_site: WH1, employment: EMPLOYEE, contracted_weekly_minutes: 2400 }
+              agency:
+                summary: An agency worker, engaged until a day
+                value: { associate_id: AGY-77, home_site: WH1, employment: AGENCY, contracted_weekly_minutes: 1200, engagement_ends_on: "2027-03-31" }
+      responses:
+        "201":
+          description: The profile is registered.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+            Location:
+              $ref: "#/components/headers/Location"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkProfile"
+              example:
+                associate_id: EMP-1042
+                home_site: WH1
+                employment: EMPLOYEE
+                contracted_weekly_minutes: 2400
+                qualifications: []
+                version: 1
+                registered_at: "2026-12-01T12:00:00Z"
+                updated_at: "2026-12-01T12:00:00Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "409":
+          $ref: "#/components/responses/ProfileConflict"
+        "422":
+          $ref: "#/components/responses/ProfileUnprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+    get:
+      operationId: listProfiles
+      summary: List work profiles
+      description: |
+        Lists profiles ordered by associate id (byte order, so `Z9` comes before `a1`), one page at a time (`limit`,
+        `cursor`; keyset). The default page is 100 profiles and the largest 500. `site` narrows to a home site,
+        `employment` to a type. `qualified_for` and `on` go together: the profiles that hold that qualification on
+        that day, both ends of its window inclusive; the name is compared exactly, case included. One of the two
+        without the other is `400 invalid-list-query`. Every profile carries ALL of its qualifications, not only the
+        one that matched. An empty result is `200` with `{"items": []}`. Every filter must be repeated on every page
+        request.
+      tags: [Work profiles]
+      parameters:
+        - name: site
+          in: query
+          required: false
+          description: Narrow to one home site.
+          schema: { type: string, minLength: 1, maxLength: 64 }
+        - name: employment
+          in: query
+          required: false
+          description: Narrow to one employment type.
+          schema: { $ref: "#/components/schemas/EmploymentType" }
+        - name: qualified_for
+          in: query
+          required: false
+          description: The qualification the profile must hold on the day `on`. Requires `on`.
+          schema: { type: string, minLength: 1, maxLength: 64 }
+        - name: on
+          in: query
+          required: false
+          description: The day (YYYY-MM-DD) the qualification must be valid on. Requires `qualified_for`.
+          schema: { type: string, format: date }
+        - name: limit
+          in: query
+          required: false
+          description: Page size, 1 to 500 (default 100).
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: cursor
+          in: query
+          required: false
+          description: The `nextCursor` of the previous page.
+          schema: { type: string }
+      responses:
+        "200":
+          description: One page of profiles.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkProfilePage"
+              example:
+                items:
+                  - associate_id: EMP-1042
+                    home_site: WH1
+                    employment: EMPLOYEE
+                    contracted_weekly_minutes: 2400
+                    qualifications:
+                      - { name: forklift, valid_from: "2026-12-01", valid_until: "2027-11-30" }
+                    version: 2
+                    registered_at: "2026-12-01T12:00:00Z"
+                    updated_at: "2026-12-01T13:00:00Z"
+                nextCursor: eyJhIjoiRU1QLTEwNDIifQ
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "422":
+          $ref: "#/components/responses/ProfileUnprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /work-profiles/{associate_id}:
+    get:
+      operationId: getProfile
+      summary: Get a work profile
+      description: Returns the profile of one associate with all of its qualifications, expired ones included.
+      tags: [Work profiles]
+      parameters:
+        - $ref: "#/components/parameters/AssociateId"
+      responses:
+        "200":
+          description: The profile.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkProfile"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/ProfileNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /work-profiles/{associate_id}/contract:
+    put:
+      operationId: changeContract
+      summary: Change the contract of a work profile
+      description: |
+        Replaces the home site, the employment type, the contracted weekly minutes and the engagement end date
+        together, so a switch between `EMPLOYEE` and `AGENCY` cannot leave the pair inconsistent. A contract equal to
+        the current one is `409 no-change` (RETRYABLE). A change raises the `version` and no event. Requires an
+        `Idempotency-Key`.
+      tags: [Work profiles]
+      parameters:
+        - $ref: "#/components/parameters/AssociateId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangeContractRequest"
+            example: { home_site: WH2, employment: EMPLOYEE, contracted_weekly_minutes: 1800 }
+      responses:
+        "200":
+          description: The contract is changed.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkProfile"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "404":
+          $ref: "#/components/responses/ProfileNotFound"
+        "409":
+          $ref: "#/components/responses/ProfileConflict"
+        "422":
+          $ref: "#/components/responses/ProfileUnprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /work-profiles/{associate_id}/qualifications:
+    post:
+      operationId: grantQualification
+      summary: Grant or renew a qualification
+      description: |
+        Grants a qualification to the associate: `201` when the associate did not hold the name (the `Location` is
+        the profile that now holds it), `200` when it held it, expired or not, and the window is replaced (a
+        renewal). The name travels in the body, never in a path, so a name with any character is safe. It is the
+        certification string of workforce-management, compared exactly: `Forklift`, `forklift` and `FORKLIFT` are
+        three qualifications, and a qualification that gates a process path must be written as the lower-case
+        `matchPrefix` of that path (`pick`, `pack`, `rebin`, `slam`). The window is `valid_from` to `valid_until`,
+        both days inclusive; no `valid_until` means it never expires. Granting the window already held is
+        `409 no-change`; a window that ended before today (the UTC day of the server) is `422 qualification-expired`;
+        a 65th distinct name is `409 too-many-qualifications` and its detail says how many of the held qualifications
+        have expired (revoke one to make room). Raises `QualificationGranted`. Requires an `Idempotency-Key`.
+      tags: [Work profiles]
+      parameters:
+        - $ref: "#/components/parameters/AssociateId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GrantQualificationRequest"
+            example: { name: forklift, valid_from: "2026-12-01", valid_until: "2027-11-30" }
+      responses:
+        "201":
+          description: The qualification is new for the associate.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+            Location:
+              $ref: "#/components/headers/Location"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkProfile"
+        "200":
+          description: The associate held the qualification and its window is replaced.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkProfile"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "404":
+          $ref: "#/components/responses/ProfileNotFound"
+        "409":
+          $ref: "#/components/responses/ProfileConflict"
+        "422":
+          $ref: "#/components/responses/ProfileUnprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /work-profiles/{associate_id}/qualification-revocations:
+    post:
+      operationId: revokeQualification
+      summary: Revoke a qualification
+      description: |
+        Takes a qualification away, expired or not. A name the associate does not hold is
+        `409 qualification-not-held`. Raises `QualificationRevoked`. Requires an `Idempotency-Key`.
+      tags: [Work profiles]
+      parameters:
+        - $ref: "#/components/parameters/AssociateId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RevokeQualificationRequest"
+            example: { name: forklift }
+      responses:
+        "200":
+          description: The qualification is revoked.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkProfile"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "404":
+          $ref: "#/components/responses/ProfileNotFound"
+        "409":
+          $ref: "#/components/responses/ProfileConflict"
+        "422":
+          $ref: "#/components/responses/ProfileUnprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /sites/{site}/work-schedules:
+    post:
+      operationId: openSchedule
+      summary: Open a draft work schedule
+      description: |
+        Opens the roster of a site for a period of 1 to 42 days, `from` and `to` both inclusive. It starts as a `DRAFT`
+        at version 1 and raises nothing: a draft is the planner's private work. A site never has two schedules that
+        cover a common day (`409 schedule-period-overlaps`, FINAL: no route deletes a schedule; the database enforces
+        it with an exclusion constraint, so two requests that race cannot both pass); the very same period is
+        `409 schedule-exists`. A period of another length is `422 invalid-period`. Requires an `Idempotency-Key`.
+      tags: [Work schedules]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OpenScheduleRequest"
+            example: { from: "2026-12-21", to: "2027-01-17" }
+      responses:
+        "201":
+          description: The draft schedule.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+            Location:
+              $ref: "#/components/headers/Location"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkSchedule"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "409":
+          $ref: "#/components/responses/ScheduleConflict"
+        "422":
+          $ref: "#/components/responses/ScheduleUnprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /work-schedules:
+    get:
+      operationId: listSchedules
+      summary: List the work schedules
+      description: |
+        Lists the schedules ordered by site (byte order, so `WH1` comes before `wh1`) and then by first day, one page at a
+        time (`limit`, `cursor`; keyset). `site` and `status` (`DRAFT` or `PUBLISHED`) narrow the listing. The default
+        page is 100 schedules and the largest 500. An empty result is `200` with `{"items": []}`. Each item counts its
+        assignments and, in `cancelled_assignments`, those that stand on a shift the calendar has cancelled since.
+      tags: [Work schedules]
+      parameters:
+        - name: site
+          in: query
+          required: false
+          description: Only the schedules of this site (compared exactly, case included).
+          schema: { type: string, minLength: 1, maxLength: 64 }
+        - name: status
+          in: query
+          required: false
+          description: Only the schedules in this status.
+          schema: { type: string, enum: [DRAFT, PUBLISHED] }
+        - name: limit
+          in: query
+          required: false
+          description: Page size, 1 to 500 (default 100).
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: cursor
+          in: query
+          required: false
+          description: The `nextCursor` of the previous page.
+          schema: { type: string }
+      responses:
+        "200":
+          description: One page of schedules.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkSchedulePage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /sites/{site}/work-schedules/{from}/{to}:
+    get:
+      operationId: getSchedule
+      summary: Get a work schedule with its assignments
+      description: |
+        Returns the schedule of the site over `from`..`to` with its assignments sorted by associate and shift, or
+        `404 work-schedule-not-found` (RETRYABLE: a later request may open it). An assignment that stands on a shift the
+        calendar has cancelled since stays in the roster as history and is counted in `cancelled_assignments`: nobody
+        is unassigned automatically, the planner removes it.
+      tags: [Work schedules]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - $ref: "#/components/parameters/ScheduleFrom"
+        - $ref: "#/components/parameters/ScheduleTo"
+      responses:
+        "200":
+          description: The schedule.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkScheduleDetail"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/ScheduleNotFound"
+        "422":
+          $ref: "#/components/responses/ScheduleUnprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /sites/{site}/work-schedules/{from}/{to}/assignments:
+    post:
+      operationId: assignAssociate
+      summary: Assign an associate to a scheduled shift
+      description: |
+        Puts the associate on the scheduled shift. The first rule the assignment breaks refuses it: the shift must exist
+        (`404 not-found`) and be of the site of the schedule (`422 shift-outside-site`) and inside its period
+        (`422 shift-outside-period`), not cancelled (`422 shift-not-schedulable`); the associate must have a work profile
+        (`422 no-work-profile`) based at the site (`422 home-site-mismatch`), hold the intended path's qualification on the
+        day of the shift (`422 qualification-missing`), not be blocked by time off (`422 associate-unavailable`) and not be
+        booked on an overlapping shift in any schedule (`409 associate-double-booked`); then the rules of the site's work
+        rules apply: the rest between shifts (`422 rest-rule-broken`), the minutes of the ISO week
+        (`422 weekly-minutes-exceeded`) and the days in a row (`422 consecutive-days-exceeded`), judged against the
+        associate's other assignments in this and the neighbouring schedules. A site without work rules is judged by the
+        other rules only. An assignment that is already there is `409 already-assigned`.
+
+        In a `DRAFT` nothing is raised. In a `PUBLISHED` schedule the assignment is an amendment: it raises
+        `AssociateScheduled`, flagged `late` when the shift starts inside the `publish_notice_days` of the site's work rules.
+        The answer carries the version of the schedule the assignment produced. Requires an `Idempotency-Key`.
+      tags: [Work schedules]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - $ref: "#/components/parameters/ScheduleFrom"
+        - $ref: "#/components/parameters/ScheduleTo"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AssignRequest"
+            example: { associate_id: EMP-1042, scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-000000000001, intended_path: PICK }
+      responses:
+        "201":
+          description: The assignment, and the version of the schedule it produced.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+            Location:
+              $ref: "#/components/headers/Location"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Assigned"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/ScheduleNotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "409":
+          $ref: "#/components/responses/ScheduleConflict"
+        "422":
+          $ref: "#/components/responses/ScheduleUnprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /sites/{site}/work-schedules/{from}/{to}/unassignments:
+    post:
+      operationId: unassignAssociate
+      summary: Take an associate off a scheduled shift
+      description: |
+        Removes the assignment: `409 not-assigned` when it is not there. In a `DRAFT` nothing is raised. In a `PUBLISHED`
+        schedule it is an amendment and raises `AssociateUnscheduled`, flagged `late` inside the notice days. This is also
+        how the planner clears an assignment whose shift the calendar has cancelled. Requires an `Idempotency-Key`.
+      tags: [Work schedules]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - $ref: "#/components/parameters/ScheduleFrom"
+        - $ref: "#/components/parameters/ScheduleTo"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UnassignRequest"
+            example: { associate_id: EMP-1042, scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-000000000001 }
+      responses:
+        "200":
+          description: The schedule after the removal.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkSchedule"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/ScheduleNotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "409":
+          $ref: "#/components/responses/ScheduleConflict"
+        "422":
+          $ref: "#/components/responses/ScheduleUnprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /sites/{site}/work-schedules/{from}/{to}/publications:
+    post:
+      operationId: publishSchedule
+      summary: Publish a work schedule
+      description: |
+        Publishes the draft, all or nothing: every assignment is judged again against the facts of this moment (a shift the
+        calendar rescheduled or cancelled, a profile or a qualification that changed, the other schedules) and a roster that
+        breaks a rule is refused whole with `422 schedule-not-publishable`, whose `violations` list the first 100 breaches
+        (rule, associate, shift) and `violation_count` says how many there are in all. Nothing changes and nothing is
+        raised. On success the status is `PUBLISHED` (terminal), the version moves once and the schedule raises
+        `SchedulePublished` followed by one `AssociateScheduled` per assignment, all at that version. A published schedule
+        is `409 schedule-already-published`. Requires an `Idempotency-Key`. The request takes no body: one that is sent is
+        not read. The answer is the published schedule.
+      tags: [Work schedules]
+      parameters:
+        - $ref: "#/components/parameters/Site"
+        - $ref: "#/components/parameters/ScheduleFrom"
+        - $ref: "#/components/parameters/ScheduleTo"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: The published schedule.
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkSchedule"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/ScheduleNotFound"
+        "409":
+          $ref: "#/components/responses/ScheduleConflict"
+        "422":
+          $ref: "#/components/responses/ScheduleUnprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /coverage:
+    get:
+      operationId: listCoverage
+      summary: List the coverage of the roster
+      description: |
+        The coverage read model (ADR 0014): for each (scheduled shift, process path) a labour plan names, the heads the plan
+        requires against the heads of the PUBLISHED schedules (`gap_heads = max(0, required_heads - published_heads)`),
+        the heads of the drafts beside them (they never count toward the gap) and the version of the plan the row was
+        computed from. A row exists as soon as a plan names its key, whether or not this service holds the shift, and as
+        soon as a schedule assigns someone to a path no plan names (then `required_version` is 0). Rows are ordered by the
+        bytes of (`site`, `scheduled_shift_id`, `path_id`), one page at a time (`limit`, `cursor`; keyset). The default
+        page is 100 rows and the largest 500. `gap=open` keeps the rows with a gap, `gap=closed` the rest. An empty result is
+        `200` with `{"items": []}`. Every filter must be repeated on every page request. Nothing here changes the roster:
+        it is a read of a projection that lags the roster by nothing (it is rewritten in the transaction of the cause) and
+        the plan by the delivery of its event.
+      tags: [Coverage]
+      parameters:
+        - name: site
+          in: query
+          required: false
+          description: Narrow to one site.
+          schema: { type: string, minLength: 1, maxLength: 64 }
+        - name: scheduled_shift_id
+          in: query
+          required: false
+          description: Narrow to one scheduled shift.
+          schema: { $ref: "#/components/schemas/ScheduledShiftId" }
+        - name: path_id
+          in: query
+          required: false
+          description: Narrow to one process path. Compared exactly, case included.
+          schema: { type: string, minLength: 1, maxLength: 64 }
+        - name: gap
+          in: query
+          required: false
+          description: "`open` keeps the rows whose gap is above zero and whose shift the calendar has not cancelled (a cancelled shift's gap is not actionable; the single row still shows it, flagged), `closed` the others."
+          schema: { type: string, enum: [open, closed] }
+        - name: limit
+          in: query
+          required: false
+          description: Page size, 1 to 500 (default 100).
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: cursor
+          in: query
+          required: false
+          description: The `nextCursor` of the previous page.
+          schema: { type: string }
+      responses:
+        "200":
+          description: One page of coverage rows.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoveragePage"
+              example:
+                items:
+                  - site: WH1
+                    scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-1234567890ab
+                    path_id: PICK
+                    required_heads: 15
+                    required_version: 3
+                    published_heads: 12
+                    draft_heads: 2
+                    gap_heads: 3
+                    site_mismatch: false
+                    shift_cancelled: false
+                    version: 5
+                    updated_at: "2026-12-21T09:00:00Z"
+                nextCursor: eyJzIj...IifQ
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /coverage/unmatched:
+    get:
+      operationId: listUnmatchedPlans
+      summary: List the labour plans that name no scheduled shift
+      description: |
+        The labour plans of warehouse-planning that arrived without a `scheduled_shift_id` (the plan names its shift only
+        by the planner's own `shift_id`). They are kept in the local copy and counted, and they feed no coverage row until
+        the shift key is adopted fleet-wide (ADR 0014). `count` is the number of ALL of them, whatever the page. Plans are
+        ordered by the bytes of (`site`, `shift_id`, `path_id`), one page at a time (`limit`, `cursor`; keyset); the default
+        page is 100 and the largest 500.
+      tags: [Coverage]
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Page size, 1 to 500 (default 100).
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: cursor
+          in: query
+          required: false
+          description: The `nextCursor` of the previous page.
+          schema: { type: string }
+      responses:
+        "200":
+          description: One page of plans, with the count of all of them.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UnmatchedPlanPage"
+              example:
+                count: 1
+                items:
+                  - site: WH1
+                    shift_id: SHIFT-AM
+                    path_id: PICK
+                    planned_heads: 15
+                    hours: 8
+                    shift_start: "2026-12-22T06:00:00Z"
+                    heads_source: forecast
+                    version: 2
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /coverage/{scheduled_shift_id}/{path_id}:
+    get:
+      operationId: getCoverage
+      summary: Get the coverage of one shift and path
+      description: |
+        The row of one (scheduled shift, process path), or `404 coverage-not-found` (RETRYABLE: the row appears when a plan
+        names the key or a schedule assigns someone to the path). `path_id` is percent-decoded before it is checked and
+        compared exactly, case included.
+      tags: [Coverage]
+      parameters:
+        - name: scheduled_shift_id
+          in: path
+          required: true
+          description: The `scheduled_shift_id`, a canonical lower-case UUID version 7.
+          schema: { $ref: "#/components/schemas/ScheduledShiftId" }
+        - name: path_id
+          in: path
+          required: true
+          description: The process path id. 1 to 64 bytes of valid UTF-8, no control character, no surrounding whitespace, no U+FFFD.
+          schema: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        "200":
+          description: The coverage row.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Coverage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/CoverageNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+        default:
+          $ref: "#/components/responses/RouterProblem"
+
+  /healthz:
+    get:
+      operationId: getHealth
+      summary: Liveness
+      description: Answers `200` while the process runs. It never flips on shutdown.
+      tags: [Health]
+      responses:
+        "200":
+          description: Alive.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+  /readyz:
+    get:
+      operationId: getReadiness
+      summary: Readiness
+      description: |
+        `200 {"status":"ready"}` while the service takes traffic. `503 {"status":"not_ready"}` once shutdown started
+        (the drain gate), and `503` `dependency-unavailable` problem naming the dependency while Postgres does not
+        answer a ping (the verdict is cached for a few seconds).
+      tags: [Health]
+      responses:
+        "200":
+          description: Ready.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "503":
+          description: Draining or a dependency is down.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /metrics:
+    get:
+      operationId: getMetrics
+      summary: Prometheus metrics
+      description: The Prometheus text exposition of the process and request metrics.
+      tags: [Health]
+      responses:
+        "200":
+          description: Metrics in the Prometheus text format.
+          content:
+            text/plain:
+              schema: { type: string }
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+components:
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: A unique value per logical request, 1 to 128 printable ASCII characters. A retry sends the same key and body.
+      schema: { type: string, minLength: 1, maxLength: 128, pattern: "^[ -~]+$" }
+    Site:
+      name: site
+      in: path
+      required: true
+      description: The site code. 1 to 64 bytes of valid UTF-8, no control character, no surrounding whitespace, no U+FFFD (a lone surrogate in a JSON string reads as U+FFFD and is refused).
+      schema: { type: string, minLength: 1, maxLength: 64 }
+    Code:
+      name: code
+      in: path
+      required: true
+      description: The shift code.
+      schema: { $ref: "#/components/schemas/ShiftCode" }
+    ShiftId:
+      name: id
+      in: path
+      required: true
+      description: The `scheduled_shift_id`, a canonical lower-case UUID version 7.
+      schema: { $ref: "#/components/schemas/ScheduledShiftId" }
+    AssociateId:
+      name: associate_id
+      in: path
+      required: true
+      description: The opaque id of the associate. 1 to 64 bytes of valid UTF-8, no control character, no surrounding whitespace, no U+FFFD; percent-decoded before it is checked.
+      schema: { type: string, minLength: 1, maxLength: 64 }
+    ScheduleFrom:
+      name: from
+      in: path
+      required: true
+      description: The first day of the schedule, a calendar day written `YYYY-MM-DD`.
+      schema: { type: string, format: date }
+    ScheduleTo:
+      name: to
+      in: path
+      required: true
+      description: The last day of the schedule, a calendar day written `YYYY-MM-DD`.
+      schema: { type: string, format: date }
+  headers:
+    IdempotencyReplayed:
+      description: "`true` on a response replayed from the stored answer of an earlier request with the same `Idempotency-Key`."
+      schema: { type: string, enum: ["true"] }
+    Location:
+      description: The path of the created resource.
+      schema: { type: string }
+    RetryAfter:
+      description: Seconds to wait before sending the same request again.
+      schema: { type: string }
+  responses:
+    BadRequest:
+      description: |
+        The request itself is malformed. Problem types: `malformed-request-body`, `unknown-query-parameter`,
+        `invalid-query-parameter`, `invalid-path-parameter`, `invalid-list-query` (limit, status, employment, a cursor, or
+        `qualified_for` without `on` or the other way round),
+        `idempotency-key-required`, `idempotency-key-invalid`.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/invalid-query-parameter
+            title: Query parameter is invalid
+            status: 400
+            detail: "query parameter is invalid: limit must be an integer"
+            instance: /sites/WH1/scheduled-shifts
+    NotFound:
+      description: |
+        The pattern or the shift does not exist (`not-found`). RETRYABLE: the pattern may be defined by a later request.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Conflict:
+      description: |
+        A conflict or an illegal state. Problem types: `idempotency-key-reused`, `concurrent-update` (RETRYABLE),
+        `shift-already-scheduled`, `pattern-already-defined`, `pattern-retired`, `shift-cancelled`,
+        `shift-already-cancelled`, `shift-started`, `shift-ended`, `shift-date-changed`, `no-change` (RETRYABLE).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/shift-already-scheduled
+            title: A shift with that site, date and code is already scheduled
+            status: 409
+            detail: shift DAY on 2026-12-21 at site WH1 is already scheduled
+            instance: /sites/WH1/scheduled-shifts
+    Unprocessable:
+      description: |
+        A value the domain refuses. Problem types: `invalid-shift-request`, `pattern-does-not-run` (RETRYABLE),
+        `invalid-breaks`, `invalid-window`, `invalid-name`, `invalid-zone`, `invalid-weekdays`, `invalid-pattern`,
+        `invalid-range`, `invalid-site-code`, `invalid-shift-code`, `invalid-scheduled-shift-id`, `invalid-reason-code`,
+        `invalid-local-date`, `invalid-time-of-day`, `shift-exceeds-site-maximum` (RETRYABLE: the window is longer than
+        the `max_shift_minutes` of the site's work rules, and the detail names the limit; a range is refused whole).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/pattern-does-not-run
+            title: The pattern does not run on that date
+            status: 422
+            detail: pattern DAY does not run on 2026-12-26
+            instance: /sites/WH1/scheduled-shifts
+    ProfileNotFound:
+      description: |
+        The associate has no work profile (`profile-not-found`). RETRYABLE: a later request may register it.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/profile-not-found
+            title: Work profile not found
+            status: 404
+            detail: "work profile EMP-1042 was not found"
+            instance: /work-profiles/EMP-1042
+    ProfileConflict:
+      description: |
+        A conflict or a state the request does not fit. Problem types: `idempotency-key-reused`, `profile-exists`
+        (FINAL: no route deletes a profile), `concurrent-update` (RETRYABLE), `no-change` (RETRYABLE),
+        `qualification-not-held` (RETRYABLE: a later request may grant it), `too-many-qualifications` (RETRYABLE: a
+        revoke makes room; the detail says how many of the held qualifications have expired).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/too-many-qualifications
+            title: The profile already holds the most qualifications it can
+            status: 409
+            detail: "a profile holds at most 64 qualifications: 12 of the 64 held have expired by 2026-12-20; revoke one to make room"
+            instance: /work-profiles/EMP-1042/qualifications
+    ProfileUnprocessable:
+      description: |
+        A value the domain refuses. Problem types: `invalid-associate-id`, `invalid-site-code`,
+        `invalid-employment-type`, `invalid-contracted-minutes` (also a body that leaves the number out),
+        `engagement-end-required` (an agency profile needs an end date), `engagement-end-forbidden` (an employee has
+        none), `invalid-local-date`, `invalid-qualification-name`, `invalid-qualification-window` (`valid_until`
+        before `valid_from`), `qualification-expired` (the window ended before today, UTC). All FINAL.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/engagement-end-required
+            title: An agency profile needs an engagement end date
+            status: 422
+            detail: an agency profile needs an engagement end date
+            instance: /work-profiles
+    WorkRulesNotFound:
+      description: |
+        The site has no work rule policy (`work-rules-not-found`). RETRYABLE: a later request may define it.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/work-rules-not-found
+            title: Work rules not found
+            status: 404
+            detail: "work rules of site WH1 were not found"
+            instance: /sites/WH1/work-rules
+    WorkRulesConflict:
+      description: |
+        A conflict. Problem types: `idempotency-key-reused`, `concurrent-update` (RETRYABLE: another request wrote the
+        policy between this request's read and its write, twice in a row), `no-change` (RETRYABLE: the site already has
+        those values; nothing is raised).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/no-change
+            title: The site already has those work rules
+            status: 409
+            detail: the site already has those work rules
+            instance: /sites/WH1/work-rules
+    WorkRulesUnprocessable:
+      description: |
+        A value the domain refuses. Problem types: `invalid-work-rules` (FINAL: a value out of its range, the weekly
+        cap below the longest shift, or a value the body leaves out; the detail names every offending field) and
+        `invalid-site-code`.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/invalid-work-rules
+            title: Work rules are invalid
+            status: 422
+            detail: "max_shift_minutes must be 60..960; max_weekly_minutes must be 60..10080"
+            instance: /sites/WH1/work-rules
+    ScheduleNotFound:
+      description: |
+        The schedule does not exist (`work-schedule-not-found`), or, on an assignment, the shift does not (`not-found`). RETRYABLE: a
+        later request may open the schedule or declare the shift.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/work-schedule-not-found
+            title: Work schedule not found
+            status: 404
+            detail: work schedule WH1/2026-12-21/2027-01-17 was not found
+            instance: /sites/WH1/work-schedules/2026-12-21/2027-01-17
+    CoverageNotFound:
+      description: |
+        No coverage row exists for that scheduled shift and path (`coverage-not-found`). RETRYABLE: the row appears when a labour
+        plan names the key or a schedule assigns someone to the path.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/coverage-not-found
+            title: Coverage not found
+            status: 404
+            detail: coverage of shift 0194f3c2-7b1a-7c3e-8a5d-1234567890ab and path PICK was not found
+            instance: /coverage/0194f3c2-7b1a-7c3e-8a5d-1234567890ab/PICK
+    ScheduleConflict:
+      description: |
+        A conflict or an illegal state. Problem types: `idempotency-key-reused`, `concurrent-update` (RETRYABLE: another
+        request changed the schedule between this request's read and its write), `schedule-exists` (FINAL),
+        `schedule-period-overlaps` (FINAL), `schedule-already-published` (FINAL: a published schedule stays published),
+        `already-assigned` (RETRYABLE), `not-assigned` (RETRYABLE), `too-many-assignments` (RETRYABLE: a schedule holds at
+        most 5000), `associate-double-booked` (RETRYABLE: the associate is on an overlapping shift in this or another
+        schedule, also when another request got there first).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/associate-double-booked
+            title: The associate is booked on an overlapping shift
+            status: 409
+            detail: the associate is booked on an overlapping shift
+            instance: /sites/WH1/work-schedules/2026-12-21/2027-01-17/assignments
+    ScheduleUnprocessable:
+      description: |
+        A value or a rule the domain refuses; every rule below is RETRYABLE unless it says FINAL, because it depends on
+        state a later request can change. Problem types: `schedule-not-publishable` (a publication refused whole; the
+        problem carries `violations`, the first 100 as `code`, `associate_id`, `scheduled_shift_id` and numbers in `detail`,
+        and `violation_count`, how many there are in all), `no-work-profile`, `shift-not-schedulable` (the shift is
+        cancelled), `shift-outside-site` (FINAL), `shift-outside-period` (FINAL), `home-site-mismatch`,
+        `qualification-missing`, `associate-unavailable`, `rest-rule-broken`, `weekly-minutes-exceeded`,
+        `consecutive-days-exceeded`, `invalid-period` (FINAL), `invalid-site-code`, `invalid-local-date`,
+        `invalid-associate-id`, `invalid-qualification-name`, `invalid-scheduled-shift-id`.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/schedule-not-publishable
+            title: The work schedule breaks the scheduling rules
+            status: 422
+            detail: "the schedule breaks the scheduling rules and cannot be published: 2 violations"
+            instance: /sites/WH1/work-schedules/2026-12-21/2027-01-17/publications
+            violation_count: 2
+            violations:
+              - { code: rest-rule-broken, associate_id: EMP-1042, scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-000000000002, detail: "rest 600 minutes, minimum 660" }
+              - { code: shift-not-schedulable, associate_id: EMP-2001, scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-000000000003 }
+    PayloadTooLarge:
+      description: |
+        The request body is over 64 KiB (`payload-too-large`), by its declared length or by what was read. Nothing is stored
+        under the `Idempotency-Key`.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    UnsupportedMediaType:
+      description: |
+        The request has a body whose `Content-Type` is not `application/json` (with no charset or `utf-8`):
+        `unsupported-media-type`. A request without a body takes no `Content-Type`. Nothing is stored under the `Idempotency-Key`.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    RouterProblem:
+      description: |
+        What the router answers before an operation runs, as a problem document: `not-found` (404) for a path no operation
+        has or one that holds a NUL byte, `method-not-allowed` (405, with an `Allow` header listing the methods of the path).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://errors.workforce-scheduling.warehouse-systems.dev/method-not-allowed
+            title: Method not allowed
+            status: 405
+            detail: the method is not supported on this path
+            instance: /scheduled-shifts/0194f3c2-7b1a-7c3e-8a5d-000000000001
+    InternalError:
+      description: An unexpected error (`internal-error`). The cause is logged, never echoed. Never stored under an `Idempotency-Key`.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Unavailable:
+      description: |
+        A transient database refusal (`temporarily-unavailable`: a serialization failure or a statement timeout).
+        Nothing was committed; send the same request again after `Retry-After`. Never stored under an `Idempotency-Key`.
+        Also answered when the database cannot be reached, is shutting down or has no free connection.
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+  schemas:
+    Problem:
+      type: object
+      description: An RFC 7807 problem document.
+      required: [type, title, status, detail, instance]
+      properties:
+        type: { type: string, format: uri, description: "`https://errors.workforce-scheduling.warehouse-systems.dev/<slug>`" }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string, description: The request path. }
+        violation_count: { type: integer, description: "Only on `schedule-not-publishable`: how many violations the roster has in all." }
+        violations:
+          type: array
+          description: "Only on `schedule-not-publishable`: the first 100 violations in the order of associate, shift and rule."
+          items: { $ref: "#/components/schemas/Violation" }
+    Violation:
+      type: object
+      required: [code, associate_id, scheduled_shift_id]
+      properties:
+        code: { type: string, description: The problem slug of the rule the assignment breaks. }
+        associate_id: { type: string }
+        scheduled_shift_id: { $ref: "#/components/schemas/ScheduledShiftId" }
+        detail: { type: string, description: "Numbers only, for example `rest 600 minutes, minimum 660`." }
+    Status:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string }
+    ShiftCode:
+      type: string
+      description: 1 to 32 characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, `-`, starting with a letter or a digit.
+      pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$"
+    ScheduledShiftId:
+      type: string
+      description: A canonical lower-case UUID version 7.
+      pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    ShiftStatus:
+      type: string
+      enum: [SCHEDULED, CANCELLED]
+    PatternStatus:
+      type: string
+      enum: [ACTIVE, RETIRED]
+    Weekday:
+      type: string
+      description: An English weekday name, upper case in answers, any case in requests.
+      enum: [SUNDAY, MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY]
+    ClockTime:
+      type: string
+      pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+      description: A clock time written HH:MM.
+    Break:
+      type: object
+      additionalProperties: false
+      required: [offset_minutes, minutes, paid]
+      properties:
+        offset_minutes: { type: integer, description: Minutes from the shift start to the break start. }
+        minutes: { type: integer, description: Length of the break, 5 to 240. }
+        paid: { type: boolean }
+    DefinePatternRequest:
+      type: object
+      additionalProperties: false
+      required: [code, name, zone, weekdays, start, end]
+      properties:
+        code: { $ref: "#/components/schemas/ShiftCode" }
+        name: { type: string, description: 1 to 60 characters without control characters. }
+        zone: { type: string, description: An IANA time zone name, for example `Europe/Lisbon`. }
+        weekdays:
+          type: array
+          minItems: 1
+          maxItems: 7
+          items: { type: string }
+        start: { $ref: "#/components/schemas/ClockTime" }
+        end: { $ref: "#/components/schemas/ClockTime" }
+        crosses_midnight: { type: boolean, default: false }
+        breaks:
+          type: array
+          maxItems: 4
+          items: { $ref: "#/components/schemas/Break" }
+    RedefinePatternRequest:
+      type: object
+      additionalProperties: false
+      required: [name, zone, weekdays, start, end]
+      properties:
+        name: { type: string }
+        zone: { type: string }
+        weekdays:
+          type: array
+          minItems: 1
+          maxItems: 7
+          items: { type: string }
+        start: { $ref: "#/components/schemas/ClockTime" }
+        end: { $ref: "#/components/schemas/ClockTime" }
+        crosses_midnight: { type: boolean, default: false }
+        breaks:
+          type: array
+          maxItems: 4
+          items: { $ref: "#/components/schemas/Break" }
+    ShiftPattern:
+      type: object
+      required: [site, code, name, zone, weekdays, start, end, crosses_midnight, breaks, status, version]
+      properties:
+        site: { type: string }
+        code: { $ref: "#/components/schemas/ShiftCode" }
+        name: { type: string }
+        zone: { type: string }
+        weekdays:
+          type: array
+          items: { $ref: "#/components/schemas/Weekday" }
+        start: { $ref: "#/components/schemas/ClockTime" }
+        end: { $ref: "#/components/schemas/ClockTime" }
+        crosses_midnight: { type: boolean }
+        breaks:
+          type: array
+          items: { $ref: "#/components/schemas/Break" }
+        status: { $ref: "#/components/schemas/PatternStatus" }
+        version: { type: integer, format: int64, description: Starts at 1 and grows with every redefinition and retirement. }
+    ShiftPatternList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ShiftPattern" }
+    ScheduleRangeRequest:
+      type: object
+      additionalProperties: false
+      required: [from, to]
+      properties:
+        from: { type: string, format: date, description: First local date, inclusive. }
+        to: { type: string, format: date, description: Last local date, inclusive; at most 92 days after `from`. }
+    CreateShiftRequest:
+      type: object
+      additionalProperties: false
+      required: [date]
+      properties:
+        pattern_code: { $ref: "#/components/schemas/ShiftCode" }
+        code: { $ref: "#/components/schemas/ShiftCode" }
+        date: { type: string, format: date, description: The local date of the shift. }
+        start: { type: string, format: date-time, description: "One-off only: the start instant, RFC 3339 with offset." }
+        end: { type: string, format: date-time, description: "One-off only: the end instant, RFC 3339 with offset." }
+        breaks:
+          type: array
+          maxItems: 4
+          items: { $ref: "#/components/schemas/Break" }
+    RescheduleRequest:
+      type: object
+      additionalProperties: false
+      required: [start, end]
+      properties:
+        start: { type: string, format: date-time }
+        end: { type: string, format: date-time }
+        breaks:
+          type: array
+          maxItems: 4
+          items: { $ref: "#/components/schemas/Break" }
+    CancelRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 2, maxLength: 40, pattern: "^[A-Z][A-Z0-9_]*$" }
+    ScheduledShift:
+      type: object
+      required: [scheduled_shift_id, site, date, code, start, end, breaks, status, version]
+      properties:
+        scheduled_shift_id: { $ref: "#/components/schemas/ScheduledShiftId" }
+        site: { type: string }
+        date: { type: string, format: date }
+        code: { $ref: "#/components/schemas/ShiftCode" }
+        start: { type: string, format: date-time }
+        end: { type: string, format: date-time }
+        breaks:
+          type: array
+          items: { $ref: "#/components/schemas/Break" }
+        status: { $ref: "#/components/schemas/ShiftStatus" }
+        cancel_reason: { type: string, description: Present only on a cancelled shift. }
+        pattern_version: { type: integer, format: int64, description: The version of the pattern the shift was built from; absent on a one-off shift. }
+        version: { type: integer, format: int64 }
+    ScheduledShiftPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ScheduledShift" }
+        nextCursor: { type: string, description: Absent on the last page. }
+    ScheduledRange:
+      type: object
+      required: [created, skipped]
+      properties:
+        created:
+          type: array
+          items: { $ref: "#/components/schemas/ScheduledShift" }
+        skipped:
+          type: array
+          description: The dates skipped because a shift with that natural key existed already.
+          items: { type: string, format: date }
+    EmploymentType:
+      type: string
+      description: Who employs the associate. An `AGENCY` profile always has an engagement end date, an `EMPLOYEE` profile never.
+      enum: [EMPLOYEE, AGENCY]
+    RegisterProfileRequest:
+      type: object
+      additionalProperties: false
+      required: [associate_id, home_site, employment, contracted_weekly_minutes]
+      properties:
+        associate_id: { type: string, minLength: 1, maxLength: 64, description: The opaque id of the associate, as the caller keeps it. }
+        home_site: { type: string, minLength: 1, maxLength: 64 }
+        employment: { $ref: "#/components/schemas/EmploymentType" }
+        contracted_weekly_minutes: { type: integer, minimum: 0, maximum: 4200, description: Up to 70 hours; 0 for a part-timer or an agency worker with no fixed hours. }
+        engagement_ends_on: { type: string, format: date, description: The last day of the engagement. Required for `AGENCY`, refused for `EMPLOYEE`. }
+    ChangeContractRequest:
+      type: object
+      additionalProperties: false
+      required: [home_site, employment, contracted_weekly_minutes]
+      properties:
+        home_site: { type: string, minLength: 1, maxLength: 64 }
+        employment: { $ref: "#/components/schemas/EmploymentType" }
+        contracted_weekly_minutes: { type: integer, minimum: 0, maximum: 4200 }
+        engagement_ends_on: { type: string, format: date, description: The last day of the engagement. Required for `AGENCY`, refused for `EMPLOYEE`. }
+    GrantQualificationRequest:
+      type: object
+      additionalProperties: false
+      required: [name, valid_from]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64, description: The qualification name, compared exactly (case included); no surrounding whitespace, no control character, no U+FFFD (a lone surrogate in a JSON string reads as U+FFFD and is refused, never stored as it). }
+        valid_from: { type: string, format: date, description: The first day it is valid, inclusive. }
+        valid_until: { type: string, format: date, description: The last day it is valid, inclusive. Absent means it never expires; never before `valid_from`. }
+    RevokeQualificationRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+    Qualification:
+      type: object
+      required: [name, valid_from]
+      properties:
+        name: { type: string }
+        valid_from: { type: string, format: date }
+        valid_until: { type: string, format: date, description: Absent when the qualification does not expire. }
+    WorkProfile:
+      type: object
+      required: [associate_id, home_site, employment, contracted_weekly_minutes, qualifications, version, registered_at, updated_at]
+      properties:
+        associate_id: { type: string }
+        home_site: { type: string }
+        employment: { $ref: "#/components/schemas/EmploymentType" }
+        contracted_weekly_minutes: { type: integer }
+        engagement_ends_on: { type: string, format: date, description: Present only for an `AGENCY` profile. }
+        qualifications:
+          type: array
+          description: Every qualification, expired ones included, sorted by name in byte order. Expiry is derived from the dates; nothing is raised when a window ends.
+          items: { $ref: "#/components/schemas/Qualification" }
+        version: { type: integer, format: int64, description: Starts at 1 and grows by one with every effective change, a contract change included. }
+        registered_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    WorkProfilePage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/WorkProfile" }
+        nextCursor: { type: string, description: Absent on the last page. }
+    SetWorkRulesRequest:
+      type: object
+      additionalProperties: false
+      required: [max_shift_minutes, min_rest_minutes, max_weekly_minutes, max_consecutive_days, publish_notice_days]
+      properties:
+        max_shift_minutes: { type: integer, minimum: 60, maximum: 960, description: "The longest shift the site accepts, in minutes. Never above the 16 hour ceiling of the shift calendar. Enforced today: the shift calendar refuses a longer window." }
+        min_rest_minutes: { type: integer, minimum: 0, maximum: 2880, description: "The shortest rest between two shifts of one associate, in minutes. Enforced by the work schedules." }
+        max_weekly_minutes: { type: integer, minimum: 60, maximum: 10080, description: "The most minutes one associate works in a week. Never below `max_shift_minutes`. Enforced by the work schedules." }
+        max_consecutive_days: { type: integer, minimum: 1, maximum: 31, description: "The most days in a row one associate works. Enforced by the work schedules." }
+        publish_notice_days: { type: integer, minimum: 0, maximum: 60, description: "How many days before a shift an amendment of a published schedule counts as late. Used by the work schedules." }
+    WorkRules:
+      type: object
+      required: [site, max_shift_minutes, min_rest_minutes, max_weekly_minutes, max_consecutive_days, publish_notice_days, version, defined_at, updated_at]
+      properties:
+        site: { type: string }
+        max_shift_minutes: { type: integer, description: "Enforced today by the shift calendar." }
+        min_rest_minutes: { type: integer, description: "Enforced by the work schedules." }
+        max_weekly_minutes: { type: integer, description: "Enforced by the work schedules." }
+        max_consecutive_days: { type: integer, description: "Enforced by the work schedules." }
+        publish_notice_days: { type: integer, description: "Used by the work schedules to flag late amendments." }
+        version: { type: integer, format: int64, description: Starts at 1 and grows by one with every effective change. }
+        defined_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    WorkRulesPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/WorkRules" }
+        nextCursor: { type: string, description: Absent on the last page. }
+    OpenScheduleRequest:
+      type: object
+      additionalProperties: false
+      required: [from, to]
+      properties:
+        from: { type: string, format: date, description: The first day of the period. }
+        to: { type: string, format: date, description: "The last day of the period, inclusive: 1 to 42 days from `from`." }
+    AssignRequest:
+      type: object
+      additionalProperties: false
+      required: [associate_id, scheduled_shift_id]
+      properties:
+        associate_id: { type: string, minLength: 1, maxLength: 64 }
+        scheduled_shift_id: { $ref: "#/components/schemas/ScheduledShiftId" }
+        intended_path: { type: string, minLength: 1, maxLength: 64, description: "The qualification of the path the associate is meant to work; the associate must hold it on the day of the shift." }
+    UnassignRequest:
+      type: object
+      additionalProperties: false
+      required: [associate_id, scheduled_shift_id]
+      properties:
+        associate_id: { type: string, minLength: 1, maxLength: 64 }
+        scheduled_shift_id: { $ref: "#/components/schemas/ScheduledShiftId" }
+    WorkSchedule:
+      type: object
+      required: [site, from, to, status, version, assignment_count, late_changes, cancelled_assignments, opened_at, updated_at]
+      properties:
+        site: { type: string }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        status: { type: string, enum: [DRAFT, PUBLISHED], description: "`DRAFT` until it is published; `PUBLISHED` is terminal and amendments keep it so." }
+        version: { type: integer, format: int64, description: Starts at 1 and grows by one with every accepted command. }
+        assignment_count: { type: integer }
+        late_changes: { type: integer, description: The amendments of a published schedule that came inside the notice days. }
+        cancelled_assignments: { type: integer, description: The assignments that stand on a shift the calendar has cancelled since. }
+        opened_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        published_at: { type: string, format: date-time, description: Absent while the schedule is a draft. }
+    Assignment:
+      type: object
+      required: [associate_id, scheduled_shift_id, shift_date, shift_start, shift_end]
+      properties:
+        associate_id: { type: string }
+        scheduled_shift_id: { $ref: "#/components/schemas/ScheduledShiftId" }
+        intended_path: { type: string, description: Absent when there is none. }
+        shift_date: { type: string, format: date, description: The local day the shift starts on, in the zone of the site. }
+        shift_start: { type: string, format: date-time, description: The window of the shift as it was when the assignment was made or the schedule published, in UTC. }
+        shift_end: { type: string, format: date-time }
+    Assigned:
+      allOf:
+        - $ref: "#/components/schemas/Assignment"
+        - type: object
+          required: [schedule_version]
+          properties:
+            schedule_version: { type: integer, format: int64, description: The version of the schedule the assignment produced. }
+    WorkScheduleDetail:
+      allOf:
+        - $ref: "#/components/schemas/WorkSchedule"
+        - type: object
+          required: [assignments]
+          properties:
+            assignments:
+              type: array
+              description: Sorted by associate and then by shift id, in byte order.
+              items: { $ref: "#/components/schemas/Assignment" }
+    WorkSchedulePage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/WorkSchedule" }
+        nextCursor: { type: string, description: Absent on the last page. }
+    Coverage:
+      type: object
+      required: [site, scheduled_shift_id, path_id, required_heads, required_version, published_heads, draft_heads, gap_heads, site_mismatch, shift_cancelled, version, updated_at]
+      properties:
+        site: { type: string, description: The site of the plan that names the key (the site of the shift while no plan does). }
+        scheduled_shift_id: { $ref: "#/components/schemas/ScheduledShiftId" }
+        path_id: { type: string }
+        required_heads: { type: integer, minimum: 0, description: The heads the plan requires (0 while no plan names the key). }
+        required_version: { type: integer, format: int64, minimum: 0, description: The version of the plan the required heads were read from; 0 while no plan names the key. }
+        published_heads: { type: integer, minimum: 0, description: Assignments of PUBLISHED schedules to that shift whose intended path is `path_id`. }
+        draft_heads: { type: integer, minimum: 0, description: The same for DRAFT schedules. Shown for the planner; never counted toward the gap. }
+        gap_heads: { type: integer, minimum: 0, description: "`max(0, required_heads - published_heads)`." }
+        site_mismatch: { type: boolean, description: The plan is of another site than the shift. The row is kept and no `CoverageGapDetected` is raised for it. }
+        shift_cancelled: { type: boolean, description: "The calendar has cancelled the scheduled shift (read at the time of the request, not stored with the row). The heads of its roster still count, as the schedule keeps them; its gap is not one to act on, so `gap=open` leaves the row out." }
+        version: { type: integer, format: int64, minimum: 1, description: "Starts at 1 and grows by one with every change of what the row says, with none skipped: a consumer that sees a version missing has missed a change." }
+        updated_at: { type: string, format: date-time }
+    CoveragePage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Coverage" }
+        nextCursor: { type: string, description: Absent on the last page. }
+    UnmatchedPlan:
+      type: object
+      required: [site, shift_id, path_id, planned_heads, hours, heads_source, version]
+      properties:
+        site: { type: string }
+        shift_id: { type: string, description: The planner's own shift key (not a `scheduled_shift_id`). }
+        path_id: { type: string }
+        planned_heads: { type: integer, minimum: 0 }
+        hours: { type: number, exclusiveMinimum: 0 }
+        shift_start: { type: string, format: date-time, description: Absent when the plan carries none. }
+        heads_source: { type: string, enum: [request, forecast] }
+        version: { type: integer, format: int64, minimum: 1 }
+    UnmatchedPlanPage:
+      type: object
+      required: [count, items]
+      properties:
+        count: { type: integer, minimum: 0, description: The number of ALL plans that name no scheduled shift, whatever the page. }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/UnmatchedPlan" }
+        nextCursor: { type: string, description: Absent on the last page. }

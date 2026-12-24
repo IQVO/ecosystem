@@ -221,6 +221,14 @@ export const CONTEXTS = {
       "Shift planning and labor assignment. Stops deliberately at the process-path boundary: it assigns people to paths, it does not plan work.",
     topics: ["warehouse.workforce.events", "warehouse.workforce.analytics"],
   },
+  'workforce-scheduling': {
+    subdomain: 'wms',
+    classification: 'Generic',
+    tier: 'WMS',
+    purpose:
+      "Decides and publishes which associates are scheduled on which dated shift, within the site's work rules and each associate's qualifications and availability, and shows whether that schedule covers the labour the plan requires.",
+    topics: ["warehouse.workforce-scheduling.events"],
+  },
   // WCS (warehouse-docs docs/wcs/): its own EventCatalog domain - the equipment-control tier that sits below
   // the WES at run time, a peer of wms and wes in the catalog and in IQVO Assets Control. The three contexts
   // keep the CloudEvents segment `wes` (seam decision 5), so each sets `ceSegment` explicitly.
