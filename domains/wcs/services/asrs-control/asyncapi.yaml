@@ -80,6 +80,10 @@ tags:
     description: The asrs-control bounded context (WCS tier).
   - name: storagejob
     description: Events raised by the StorageJob aggregate.
+  - name: positionblock
+    description: >-
+      Events about a PositionBlock (ADR 0007); named by an opaque block id,
+      never a rack position.
   - name: equipmentunit
     description: Events raised by the EquipmentUnit aggregate.
   - name: asrs
@@ -767,7 +771,9 @@ channels:
                         positions_free:
                           type: integer
                           minimum: 0
-                          description: Positions neither occupied nor reserved.
+                          description: Positions neither occupied
+                          reserved nor taken out of use by a position block (ADR 0007): null
+                          which counts the blocked position and an empty back behind a blocked front (never assigned).: null
                           x-parser-schema-id: <anonymous-schema-57>
                         open_jobs:
                           type: integer
@@ -802,6 +808,374 @@ channels:
                     open_jobs: 3
                     measured_at: '2026-11-20T08:06:00Z'
             messageId: asrs-control-AsrsCapacityChanged
+          - name: ContainerDisplacedAtPort
+            title: Container displaced at a port
+            summary: >-
+              A retrieve presented its container on an output port that still
+              held an unconfirmed container.
+            description: >-
+              `type` =
+              `com.warehouse.wes.asrs-control.storagejob.ContainerDisplacedAtPort`;
+              subject = the storage job id that presented (`by_job_id`). The PLC
+              is the physical truth: the port now holds `by_container_id`; the
+              displaced container's pickup was never confirmed (ADR 0007). No
+              rack position.
+            x-no-consumer-reason: >-
+              a fact for operators and analytics; no context on develop reacts
+              to a displaced container yet
+            contentType: application/cloudevents+json
+            tags:
+              - name: storagejob
+            payload:
+              allOf:
+                - type: object
+                  required:
+                    - specversion
+                    - id
+                    - source
+                    - type
+                    - subject
+                    - time
+                    - datacontenttype
+                    - dataschema
+                    - data
+                  properties:
+                    specversion:
+                      type: string
+                      const: '1.0'
+                      x-parser-schema-id: <anonymous-schema-1>
+                    id:
+                      type: string
+                      description: UUID minted once per occurrence; consumers dedupe on it.
+                      x-parser-schema-id: <anonymous-schema-2>
+                    source:
+                      type: string
+                      const: /warehouse/asrs-control
+                      x-parser-schema-id: <anonymous-schema-3>
+                    type:
+                      type: string
+                      description: com.warehouse.wes.asrs-control.<entity>.<EventName>.
+                      x-parser-schema-id: <anonymous-schema-4>
+                    subject:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-5>
+                    time:
+                      type: string
+                      format: date-time
+                      x-parser-schema-id: <anonymous-schema-6>
+                    datacontenttype:
+                      type: string
+                      const: application/json
+                      x-parser-schema-id: <anonymous-schema-7>
+                    dataschema:
+                      type: string
+                      description: >-
+                        urn:warehouse:asrs-control:<events|analytics>:<EventName>:v1.
+                      x-parser-schema-id: <anonymous-schema-8>
+                  x-parser-schema-id: CloudEventEnvelope
+                - type: object
+                  properties:
+                    type:
+                      type: string
+                      const: >-
+                        com.warehouse.wes.asrs-control.storagejob.ContainerDisplacedAtPort
+                      x-parser-schema-id: <anonymous-schema-61>
+                    data:
+                      type: object
+                      required:
+                        - asrs_id
+                        - port_id
+                        - displaced_container_id
+                        - by_job_id
+                        - by_container_id
+                        - displaced_at
+                      properties:
+                        asrs_id:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-63>
+                        port_id:
+                          type: string
+                          description: The output port.
+                          x-parser-schema-id: <anonymous-schema-64>
+                        displaced_container_id:
+                          type: string
+                          description: >-
+                            The container still recorded on the port; its pickup
+                            was never confirmed.
+                          x-parser-schema-id: <anonymous-schema-65>
+                        by_job_id:
+                          type: string
+                          description: The retrieve that presented over it.
+                          x-parser-schema-id: <anonymous-schema-66>
+                        by_container_id:
+                          type: string
+                          description: The container the PLC now has on the port.
+                          x-parser-schema-id: <anonymous-schema-67>
+                        displaced_at:
+                          type: string
+                          format: date-time
+                          x-parser-schema-id: <anonymous-schema-68>
+                      x-parser-schema-id: <anonymous-schema-62>
+                  x-parser-schema-id: <anonymous-schema-60>
+              x-parser-schema-id: ContainerDisplacedAtPortEvent
+            examples:
+              - name: unconfirmed-pickup
+                summary: >-
+                  C-0003 was still recorded on OUT1 when sj-9c03 presented
+                  C-0004 there.
+                payload:
+                  specversion: '1.0'
+                  id: 61111111-2222-4333-8444-555555555555
+                  source: /warehouse/asrs-control
+                  type: >-
+                    com.warehouse.wes.asrs-control.storagejob.ContainerDisplacedAtPort
+                  subject: sj-9c03
+                  time: '2026-11-20T08:07:00Z'
+                  datacontenttype: application/json
+                  dataschema: >-
+                    urn:warehouse:asrs-control:events:ContainerDisplacedAtPort:v1
+                  data:
+                    asrs_id: ASRS1
+                    port_id: OUT1
+                    displaced_container_id: C-0003
+                    by_job_id: sj-9c03
+                    by_container_id: C-0004
+                    displaced_at: '2026-11-20T08:07:00Z'
+            messageId: asrs-control-ContainerDisplacedAtPort
+          - name: StoragePositionBlocked
+            title: Storage position blocked
+            summary: A storage map mismatch took a rack position out of use.
+            description: >-
+              `type` =
+              `com.warehouse.wes.asrs-control.positionblock.StoragePositionBlocked`;
+              subject and key = the opaque `block_id`. The block is named by its
+              id and the storage job that found the mismatch; the rack position
+              never leaves the context (invariant 6, ADR 0007). Release it with
+              `POST /asrs/{asrsId}/position-blocks/{blockId}/releases`.
+            contentType: application/cloudevents+json
+            tags:
+              - name: positionblock
+            payload:
+              allOf:
+                - type: object
+                  required:
+                    - specversion
+                    - id
+                    - source
+                    - type
+                    - subject
+                    - time
+                    - datacontenttype
+                    - dataschema
+                    - data
+                  properties:
+                    specversion:
+                      type: string
+                      const: '1.0'
+                      x-parser-schema-id: <anonymous-schema-1>
+                    id:
+                      type: string
+                      description: UUID minted once per occurrence; consumers dedupe on it.
+                      x-parser-schema-id: <anonymous-schema-2>
+                    source:
+                      type: string
+                      const: /warehouse/asrs-control
+                      x-parser-schema-id: <anonymous-schema-3>
+                    type:
+                      type: string
+                      description: com.warehouse.wes.asrs-control.<entity>.<EventName>.
+                      x-parser-schema-id: <anonymous-schema-4>
+                    subject:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-5>
+                    time:
+                      type: string
+                      format: date-time
+                      x-parser-schema-id: <anonymous-schema-6>
+                    datacontenttype:
+                      type: string
+                      const: application/json
+                      x-parser-schema-id: <anonymous-schema-7>
+                    dataschema:
+                      type: string
+                      description: >-
+                        urn:warehouse:asrs-control:<events|analytics>:<EventName>:v1.
+                      x-parser-schema-id: <anonymous-schema-8>
+                  x-parser-schema-id: CloudEventEnvelope
+                - type: object
+                  properties:
+                    type:
+                      type: string
+                      const: >-
+                        com.warehouse.wes.asrs-control.positionblock.StoragePositionBlocked
+                      x-parser-schema-id: <anonymous-schema-70>
+                    data:
+                      type: object
+                      required:
+                        - block_id
+                        - asrs_id
+                        - storage_job_id
+                        - reason
+                        - blocked_at
+                      properties:
+                        block_id:
+                          type: string
+                          description: >-
+                            Opaque id of the position block. Not a rack
+                            position.
+                          x-parser-schema-id: <anonymous-schema-72>
+                        asrs_id:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-73>
+                        storage_job_id:
+                          type: string
+                          description: The storage job whose PLC report found the mismatch.
+                          x-parser-schema-id: <anonymous-schema-74>
+                        reason:
+                          type: string
+                          description: >-
+                            The PLC reason (POSITION_OCCUPIED,
+                            CONTAINER_NOT_AT_POSITION, POSITION_BLOCKED) or
+                            JOB_DONE_NOT_APPLICABLE.
+                          x-parser-schema-id: <anonymous-schema-75>
+                        blocked_at:
+                          type: string
+                          format: date-time
+                          x-parser-schema-id: <anonymous-schema-76>
+                      x-parser-schema-id: <anonymous-schema-71>
+                  x-parser-schema-id: <anonymous-schema-69>
+              x-parser-schema-id: StoragePositionBlockedEvent
+            examples:
+              - name: position-occupied
+                summary: The PLC reported POSITION_OCCUPIED for store sj-9c01.
+                payload:
+                  specversion: '1.0'
+                  id: 71111111-2222-4333-8444-555555555555
+                  source: /warehouse/asrs-control
+                  type: >-
+                    com.warehouse.wes.asrs-control.positionblock.StoragePositionBlocked
+                  subject: blk-7f21
+                  time: '2026-11-20T08:08:00Z'
+                  datacontenttype: application/json
+                  dataschema: urn:warehouse:asrs-control:events:StoragePositionBlocked:v1
+                  data:
+                    block_id: blk-7f21
+                    asrs_id: ASRS1
+                    storage_job_id: sj-9c01
+                    reason: POSITION_OCCUPIED
+                    blocked_at: '2026-11-20T08:08:00Z'
+            messageId: asrs-control-StoragePositionBlocked
+          - name: StoragePositionUnblocked
+            title: Storage position unblocked
+            summary: >-
+              An operator released a position block; the position is in use
+              again.
+            description: >-
+              `type` =
+              `com.warehouse.wes.asrs-control.positionblock.StoragePositionUnblocked`;
+              subject and key = the `block_id`. No rack position (invariant 6,
+              ADR 0007).
+            contentType: application/cloudevents+json
+            tags:
+              - name: positionblock
+            payload:
+              allOf:
+                - type: object
+                  required:
+                    - specversion
+                    - id
+                    - source
+                    - type
+                    - subject
+                    - time
+                    - datacontenttype
+                    - dataschema
+                    - data
+                  properties:
+                    specversion:
+                      type: string
+                      const: '1.0'
+                      x-parser-schema-id: <anonymous-schema-1>
+                    id:
+                      type: string
+                      description: UUID minted once per occurrence; consumers dedupe on it.
+                      x-parser-schema-id: <anonymous-schema-2>
+                    source:
+                      type: string
+                      const: /warehouse/asrs-control
+                      x-parser-schema-id: <anonymous-schema-3>
+                    type:
+                      type: string
+                      description: com.warehouse.wes.asrs-control.<entity>.<EventName>.
+                      x-parser-schema-id: <anonymous-schema-4>
+                    subject:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-5>
+                    time:
+                      type: string
+                      format: date-time
+                      x-parser-schema-id: <anonymous-schema-6>
+                    datacontenttype:
+                      type: string
+                      const: application/json
+                      x-parser-schema-id: <anonymous-schema-7>
+                    dataschema:
+                      type: string
+                      description: >-
+                        urn:warehouse:asrs-control:<events|analytics>:<EventName>:v1.
+                      x-parser-schema-id: <anonymous-schema-8>
+                  x-parser-schema-id: CloudEventEnvelope
+                - type: object
+                  properties:
+                    type:
+                      type: string
+                      const: >-
+                        com.warehouse.wes.asrs-control.positionblock.StoragePositionUnblocked
+                      x-parser-schema-id: <anonymous-schema-78>
+                    data:
+                      type: object
+                      required:
+                        - block_id
+                        - asrs_id
+                        - unblocked_at
+                      properties:
+                        block_id:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-80>
+                        asrs_id:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-81>
+                        unblocked_at:
+                          type: string
+                          format: date-time
+                          x-parser-schema-id: <anonymous-schema-82>
+                        unblocked_by:
+                          type: string
+                          description: Who released it; absent when the caller did not say.
+                          x-parser-schema-id: <anonymous-schema-83>
+                      x-parser-schema-id: <anonymous-schema-79>
+                  x-parser-schema-id: <anonymous-schema-77>
+              x-parser-schema-id: StoragePositionUnblockedEvent
+            examples:
+              - name: released
+                summary: An operator released blk-7f21.
+                payload:
+                  specversion: '1.0'
+                  id: 81111111-2222-4333-8444-555555555555
+                  source: /warehouse/asrs-control
+                  type: >-
+                    com.warehouse.wes.asrs-control.positionblock.StoragePositionUnblocked
+                  subject: blk-7f21
+                  time: '2026-11-20T09:00:00Z'
+                  datacontenttype: application/json
+                  dataschema: >-
+                    urn:warehouse:asrs-control:events:StoragePositionUnblocked:v1
+                  data:
+                    block_id: blk-7f21
+                    asrs_id: ASRS1
+                    unblocked_at: '2026-11-20T09:00:00Z'
+                    unblocked_by: operator-7
+            messageId: asrs-control-StoragePositionUnblocked
   warehouse.asrs-control.analytics:
     description: >-
       The analytics twin of every integration event (same id, type and data;
@@ -1480,7 +1854,9 @@ channels:
                         positions_free:
                           type: integer
                           minimum: 0
-                          description: Positions neither occupied nor reserved.
+                          description: Positions neither occupied
+                          reserved nor taken out of use by a position block (ADR 0007): null
+                          which counts the blocked position and an empty back behind a blocked front (never assigned).: null
                           x-parser-schema-id: <anonymous-schema-57>
                         open_jobs:
                           type: integer
@@ -1515,6 +1891,374 @@ channels:
                     open_jobs: 3
                     measured_at: '2026-11-20T08:06:00Z'
             messageId: asrs-control-AsrsCapacityChangedAnalytics
+          - name: ContainerDisplacedAtPort
+            title: Container displaced at a port
+            summary: >-
+              A retrieve presented its container on an output port that still
+              held an unconfirmed container.
+            description: >-
+              `type` =
+              `com.warehouse.wes.asrs-control.storagejob.ContainerDisplacedAtPort`;
+              subject = the storage job id that presented (`by_job_id`). The PLC
+              is the physical truth: the port now holds `by_container_id`; the
+              displaced container's pickup was never confirmed (ADR 0007). No
+              rack position.
+            x-no-consumer-reason: >-
+              a fact for operators and analytics; no context on develop reacts
+              to a displaced container yet
+            contentType: application/cloudevents+json
+            tags:
+              - name: storagejob
+            payload:
+              allOf:
+                - type: object
+                  required:
+                    - specversion
+                    - id
+                    - source
+                    - type
+                    - subject
+                    - time
+                    - datacontenttype
+                    - dataschema
+                    - data
+                  properties:
+                    specversion:
+                      type: string
+                      const: '1.0'
+                      x-parser-schema-id: <anonymous-schema-1>
+                    id:
+                      type: string
+                      description: UUID minted once per occurrence; consumers dedupe on it.
+                      x-parser-schema-id: <anonymous-schema-2>
+                    source:
+                      type: string
+                      const: /warehouse/asrs-control
+                      x-parser-schema-id: <anonymous-schema-3>
+                    type:
+                      type: string
+                      description: com.warehouse.wes.asrs-control.<entity>.<EventName>.
+                      x-parser-schema-id: <anonymous-schema-4>
+                    subject:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-5>
+                    time:
+                      type: string
+                      format: date-time
+                      x-parser-schema-id: <anonymous-schema-6>
+                    datacontenttype:
+                      type: string
+                      const: application/json
+                      x-parser-schema-id: <anonymous-schema-7>
+                    dataschema:
+                      type: string
+                      description: >-
+                        urn:warehouse:asrs-control:<events|analytics>:<EventName>:v1.
+                      x-parser-schema-id: <anonymous-schema-8>
+                  x-parser-schema-id: CloudEventEnvelope
+                - type: object
+                  properties:
+                    type:
+                      type: string
+                      const: >-
+                        com.warehouse.wes.asrs-control.storagejob.ContainerDisplacedAtPort
+                      x-parser-schema-id: <anonymous-schema-61>
+                    data:
+                      type: object
+                      required:
+                        - asrs_id
+                        - port_id
+                        - displaced_container_id
+                        - by_job_id
+                        - by_container_id
+                        - displaced_at
+                      properties:
+                        asrs_id:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-63>
+                        port_id:
+                          type: string
+                          description: The output port.
+                          x-parser-schema-id: <anonymous-schema-64>
+                        displaced_container_id:
+                          type: string
+                          description: >-
+                            The container still recorded on the port; its pickup
+                            was never confirmed.
+                          x-parser-schema-id: <anonymous-schema-65>
+                        by_job_id:
+                          type: string
+                          description: The retrieve that presented over it.
+                          x-parser-schema-id: <anonymous-schema-66>
+                        by_container_id:
+                          type: string
+                          description: The container the PLC now has on the port.
+                          x-parser-schema-id: <anonymous-schema-67>
+                        displaced_at:
+                          type: string
+                          format: date-time
+                          x-parser-schema-id: <anonymous-schema-68>
+                      x-parser-schema-id: <anonymous-schema-62>
+                  x-parser-schema-id: <anonymous-schema-60>
+              x-parser-schema-id: ContainerDisplacedAtPortEvent
+            examples:
+              - name: unconfirmed-pickup
+                summary: >-
+                  C-0003 was still recorded on OUT1 when sj-9c03 presented
+                  C-0004 there.
+                payload:
+                  specversion: '1.0'
+                  id: 61111111-2222-4333-8444-555555555555
+                  source: /warehouse/asrs-control
+                  type: >-
+                    com.warehouse.wes.asrs-control.storagejob.ContainerDisplacedAtPort
+                  subject: sj-9c03
+                  time: '2026-11-20T08:07:00Z'
+                  datacontenttype: application/json
+                  dataschema: >-
+                    urn:warehouse:asrs-control:events:ContainerDisplacedAtPort:v1
+                  data:
+                    asrs_id: ASRS1
+                    port_id: OUT1
+                    displaced_container_id: C-0003
+                    by_job_id: sj-9c03
+                    by_container_id: C-0004
+                    displaced_at: '2026-11-20T08:07:00Z'
+            messageId: asrs-control-ContainerDisplacedAtPortAnalytics
+          - name: StoragePositionBlocked
+            title: Storage position blocked
+            summary: A storage map mismatch took a rack position out of use.
+            description: >-
+              `type` =
+              `com.warehouse.wes.asrs-control.positionblock.StoragePositionBlocked`;
+              subject and key = the opaque `block_id`. The block is named by its
+              id and the storage job that found the mismatch; the rack position
+              never leaves the context (invariant 6, ADR 0007). Release it with
+              `POST /asrs/{asrsId}/position-blocks/{blockId}/releases`.
+            contentType: application/cloudevents+json
+            tags:
+              - name: positionblock
+            payload:
+              allOf:
+                - type: object
+                  required:
+                    - specversion
+                    - id
+                    - source
+                    - type
+                    - subject
+                    - time
+                    - datacontenttype
+                    - dataschema
+                    - data
+                  properties:
+                    specversion:
+                      type: string
+                      const: '1.0'
+                      x-parser-schema-id: <anonymous-schema-1>
+                    id:
+                      type: string
+                      description: UUID minted once per occurrence; consumers dedupe on it.
+                      x-parser-schema-id: <anonymous-schema-2>
+                    source:
+                      type: string
+                      const: /warehouse/asrs-control
+                      x-parser-schema-id: <anonymous-schema-3>
+                    type:
+                      type: string
+                      description: com.warehouse.wes.asrs-control.<entity>.<EventName>.
+                      x-parser-schema-id: <anonymous-schema-4>
+                    subject:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-5>
+                    time:
+                      type: string
+                      format: date-time
+                      x-parser-schema-id: <anonymous-schema-6>
+                    datacontenttype:
+                      type: string
+                      const: application/json
+                      x-parser-schema-id: <anonymous-schema-7>
+                    dataschema:
+                      type: string
+                      description: >-
+                        urn:warehouse:asrs-control:<events|analytics>:<EventName>:v1.
+                      x-parser-schema-id: <anonymous-schema-8>
+                  x-parser-schema-id: CloudEventEnvelope
+                - type: object
+                  properties:
+                    type:
+                      type: string
+                      const: >-
+                        com.warehouse.wes.asrs-control.positionblock.StoragePositionBlocked
+                      x-parser-schema-id: <anonymous-schema-70>
+                    data:
+                      type: object
+                      required:
+                        - block_id
+                        - asrs_id
+                        - storage_job_id
+                        - reason
+                        - blocked_at
+                      properties:
+                        block_id:
+                          type: string
+                          description: >-
+                            Opaque id of the position block. Not a rack
+                            position.
+                          x-parser-schema-id: <anonymous-schema-72>
+                        asrs_id:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-73>
+                        storage_job_id:
+                          type: string
+                          description: The storage job whose PLC report found the mismatch.
+                          x-parser-schema-id: <anonymous-schema-74>
+                        reason:
+                          type: string
+                          description: >-
+                            The PLC reason (POSITION_OCCUPIED,
+                            CONTAINER_NOT_AT_POSITION, POSITION_BLOCKED) or
+                            JOB_DONE_NOT_APPLICABLE.
+                          x-parser-schema-id: <anonymous-schema-75>
+                        blocked_at:
+                          type: string
+                          format: date-time
+                          x-parser-schema-id: <anonymous-schema-76>
+                      x-parser-schema-id: <anonymous-schema-71>
+                  x-parser-schema-id: <anonymous-schema-69>
+              x-parser-schema-id: StoragePositionBlockedEvent
+            examples:
+              - name: position-occupied
+                summary: The PLC reported POSITION_OCCUPIED for store sj-9c01.
+                payload:
+                  specversion: '1.0'
+                  id: 71111111-2222-4333-8444-555555555555
+                  source: /warehouse/asrs-control
+                  type: >-
+                    com.warehouse.wes.asrs-control.positionblock.StoragePositionBlocked
+                  subject: blk-7f21
+                  time: '2026-11-20T08:08:00Z'
+                  datacontenttype: application/json
+                  dataschema: urn:warehouse:asrs-control:events:StoragePositionBlocked:v1
+                  data:
+                    block_id: blk-7f21
+                    asrs_id: ASRS1
+                    storage_job_id: sj-9c01
+                    reason: POSITION_OCCUPIED
+                    blocked_at: '2026-11-20T08:08:00Z'
+            messageId: asrs-control-StoragePositionBlockedAnalytics
+          - name: StoragePositionUnblocked
+            title: Storage position unblocked
+            summary: >-
+              An operator released a position block; the position is in use
+              again.
+            description: >-
+              `type` =
+              `com.warehouse.wes.asrs-control.positionblock.StoragePositionUnblocked`;
+              subject and key = the `block_id`. No rack position (invariant 6,
+              ADR 0007).
+            contentType: application/cloudevents+json
+            tags:
+              - name: positionblock
+            payload:
+              allOf:
+                - type: object
+                  required:
+                    - specversion
+                    - id
+                    - source
+                    - type
+                    - subject
+                    - time
+                    - datacontenttype
+                    - dataschema
+                    - data
+                  properties:
+                    specversion:
+                      type: string
+                      const: '1.0'
+                      x-parser-schema-id: <anonymous-schema-1>
+                    id:
+                      type: string
+                      description: UUID minted once per occurrence; consumers dedupe on it.
+                      x-parser-schema-id: <anonymous-schema-2>
+                    source:
+                      type: string
+                      const: /warehouse/asrs-control
+                      x-parser-schema-id: <anonymous-schema-3>
+                    type:
+                      type: string
+                      description: com.warehouse.wes.asrs-control.<entity>.<EventName>.
+                      x-parser-schema-id: <anonymous-schema-4>
+                    subject:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-5>
+                    time:
+                      type: string
+                      format: date-time
+                      x-parser-schema-id: <anonymous-schema-6>
+                    datacontenttype:
+                      type: string
+                      const: application/json
+                      x-parser-schema-id: <anonymous-schema-7>
+                    dataschema:
+                      type: string
+                      description: >-
+                        urn:warehouse:asrs-control:<events|analytics>:<EventName>:v1.
+                      x-parser-schema-id: <anonymous-schema-8>
+                  x-parser-schema-id: CloudEventEnvelope
+                - type: object
+                  properties:
+                    type:
+                      type: string
+                      const: >-
+                        com.warehouse.wes.asrs-control.positionblock.StoragePositionUnblocked
+                      x-parser-schema-id: <anonymous-schema-78>
+                    data:
+                      type: object
+                      required:
+                        - block_id
+                        - asrs_id
+                        - unblocked_at
+                      properties:
+                        block_id:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-80>
+                        asrs_id:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-81>
+                        unblocked_at:
+                          type: string
+                          format: date-time
+                          x-parser-schema-id: <anonymous-schema-82>
+                        unblocked_by:
+                          type: string
+                          description: Who released it; absent when the caller did not say.
+                          x-parser-schema-id: <anonymous-schema-83>
+                      x-parser-schema-id: <anonymous-schema-79>
+                  x-parser-schema-id: <anonymous-schema-77>
+              x-parser-schema-id: StoragePositionUnblockedEvent
+            examples:
+              - name: released
+                summary: An operator released blk-7f21.
+                payload:
+                  specversion: '1.0'
+                  id: 81111111-2222-4333-8444-555555555555
+                  source: /warehouse/asrs-control
+                  type: >-
+                    com.warehouse.wes.asrs-control.positionblock.StoragePositionUnblocked
+                  subject: blk-7f21
+                  time: '2026-11-20T09:00:00Z'
+                  datacontenttype: application/json
+                  dataschema: >-
+                    urn:warehouse:asrs-control:events:StoragePositionUnblocked:v1
+                  data:
+                    block_id: blk-7f21
+                    asrs_id: ASRS1
+                    unblocked_at: '2026-11-20T09:00:00Z'
+                    unblocked_by: operator-7
+            messageId: asrs-control-StoragePositionUnblockedAnalytics
 components:
   parameters:
     asrsId:
@@ -2302,7 +3046,9 @@ components:
                   positions_free:
                     type: integer
                     minimum: 0
-                    description: Positions neither occupied nor reserved.
+                    description: Positions neither occupied
+                    reserved nor taken out of use by a position block (ADR 0007): null
+                    which counts the blocked position and an empty back behind a blocked front (never assigned).: null
                     x-parser-schema-id: <anonymous-schema-57>
                   open_jobs:
                     type: integer
@@ -2337,6 +3083,366 @@ components:
               open_jobs: 3
               measured_at: '2026-11-20T08:06:00Z'
       messageId: asrs-control-AsrsCapacityChanged
+    ContainerDisplacedAtPort:
+      name: ContainerDisplacedAtPort
+      title: Container displaced at a port
+      summary: >-
+        A retrieve presented its container on an output port that still held an
+        unconfirmed container.
+      description: >-
+        `type` =
+        `com.warehouse.wes.asrs-control.storagejob.ContainerDisplacedAtPort`;
+        subject = the storage job id that presented (`by_job_id`). The PLC is
+        the physical truth: the port now holds `by_container_id`; the displaced
+        container's pickup was never confirmed (ADR 0007). No rack position.
+      x-no-consumer-reason: >-
+        a fact for operators and analytics; no context on develop reacts to a
+        displaced container yet
+      contentType: application/cloudevents+json
+      tags:
+        - name: storagejob
+      payload:
+        allOf:
+          - type: object
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                description: UUID minted once per occurrence; consumers dedupe on it.
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                const: /warehouse/asrs-control
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                description: com.warehouse.wes.asrs-control.<entity>.<EventName>.
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                description: urn:warehouse:asrs-control:<events|analytics>:<EventName>:v1.
+                x-parser-schema-id: <anonymous-schema-8>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            properties:
+              type:
+                type: string
+                const: >-
+                  com.warehouse.wes.asrs-control.storagejob.ContainerDisplacedAtPort
+                x-parser-schema-id: <anonymous-schema-61>
+              data:
+                type: object
+                required:
+                  - asrs_id
+                  - port_id
+                  - displaced_container_id
+                  - by_job_id
+                  - by_container_id
+                  - displaced_at
+                properties:
+                  asrs_id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-63>
+                  port_id:
+                    type: string
+                    description: The output port.
+                    x-parser-schema-id: <anonymous-schema-64>
+                  displaced_container_id:
+                    type: string
+                    description: >-
+                      The container still recorded on the port; its pickup was
+                      never confirmed.
+                    x-parser-schema-id: <anonymous-schema-65>
+                  by_job_id:
+                    type: string
+                    description: The retrieve that presented over it.
+                    x-parser-schema-id: <anonymous-schema-66>
+                  by_container_id:
+                    type: string
+                    description: The container the PLC now has on the port.
+                    x-parser-schema-id: <anonymous-schema-67>
+                  displaced_at:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-68>
+                x-parser-schema-id: <anonymous-schema-62>
+            x-parser-schema-id: <anonymous-schema-60>
+        x-parser-schema-id: ContainerDisplacedAtPortEvent
+      examples:
+        - name: unconfirmed-pickup
+          summary: >-
+            C-0003 was still recorded on OUT1 when sj-9c03 presented C-0004
+            there.
+          payload:
+            specversion: '1.0'
+            id: 61111111-2222-4333-8444-555555555555
+            source: /warehouse/asrs-control
+            type: com.warehouse.wes.asrs-control.storagejob.ContainerDisplacedAtPort
+            subject: sj-9c03
+            time: '2026-11-20T08:07:00Z'
+            datacontenttype: application/json
+            dataschema: urn:warehouse:asrs-control:events:ContainerDisplacedAtPort:v1
+            data:
+              asrs_id: ASRS1
+              port_id: OUT1
+              displaced_container_id: C-0003
+              by_job_id: sj-9c03
+              by_container_id: C-0004
+              displaced_at: '2026-11-20T08:07:00Z'
+      messageId: asrs-control-ContainerDisplacedAtPort
+    StoragePositionBlocked:
+      name: StoragePositionBlocked
+      title: Storage position blocked
+      summary: A storage map mismatch took a rack position out of use.
+      description: >-
+        `type` =
+        `com.warehouse.wes.asrs-control.positionblock.StoragePositionBlocked`;
+        subject and key = the opaque `block_id`. The block is named by its id
+        and the storage job that found the mismatch; the rack position never
+        leaves the context (invariant 6, ADR 0007). Release it with `POST
+        /asrs/{asrsId}/position-blocks/{blockId}/releases`.
+      contentType: application/cloudevents+json
+      tags:
+        - name: positionblock
+      payload:
+        allOf:
+          - type: object
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                description: UUID minted once per occurrence; consumers dedupe on it.
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                const: /warehouse/asrs-control
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                description: com.warehouse.wes.asrs-control.<entity>.<EventName>.
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                description: urn:warehouse:asrs-control:<events|analytics>:<EventName>:v1.
+                x-parser-schema-id: <anonymous-schema-8>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            properties:
+              type:
+                type: string
+                const: >-
+                  com.warehouse.wes.asrs-control.positionblock.StoragePositionBlocked
+                x-parser-schema-id: <anonymous-schema-70>
+              data:
+                type: object
+                required:
+                  - block_id
+                  - asrs_id
+                  - storage_job_id
+                  - reason
+                  - blocked_at
+                properties:
+                  block_id:
+                    type: string
+                    description: Opaque id of the position block. Not a rack position.
+                    x-parser-schema-id: <anonymous-schema-72>
+                  asrs_id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-73>
+                  storage_job_id:
+                    type: string
+                    description: The storage job whose PLC report found the mismatch.
+                    x-parser-schema-id: <anonymous-schema-74>
+                  reason:
+                    type: string
+                    description: >-
+                      The PLC reason (POSITION_OCCUPIED,
+                      CONTAINER_NOT_AT_POSITION, POSITION_BLOCKED) or
+                      JOB_DONE_NOT_APPLICABLE.
+                    x-parser-schema-id: <anonymous-schema-75>
+                  blocked_at:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-76>
+                x-parser-schema-id: <anonymous-schema-71>
+            x-parser-schema-id: <anonymous-schema-69>
+        x-parser-schema-id: StoragePositionBlockedEvent
+      examples:
+        - name: position-occupied
+          summary: The PLC reported POSITION_OCCUPIED for store sj-9c01.
+          payload:
+            specversion: '1.0'
+            id: 71111111-2222-4333-8444-555555555555
+            source: /warehouse/asrs-control
+            type: >-
+              com.warehouse.wes.asrs-control.positionblock.StoragePositionBlocked
+            subject: blk-7f21
+            time: '2026-11-20T08:08:00Z'
+            datacontenttype: application/json
+            dataschema: urn:warehouse:asrs-control:events:StoragePositionBlocked:v1
+            data:
+              block_id: blk-7f21
+              asrs_id: ASRS1
+              storage_job_id: sj-9c01
+              reason: POSITION_OCCUPIED
+              blocked_at: '2026-11-20T08:08:00Z'
+      messageId: asrs-control-StoragePositionBlocked
+    StoragePositionUnblocked:
+      name: StoragePositionUnblocked
+      title: Storage position unblocked
+      summary: An operator released a position block; the position is in use again.
+      description: >-
+        `type` =
+        `com.warehouse.wes.asrs-control.positionblock.StoragePositionUnblocked`;
+        subject and key = the `block_id`. No rack position (invariant 6, ADR
+        0007).
+      contentType: application/cloudevents+json
+      tags:
+        - name: positionblock
+      payload:
+        allOf:
+          - type: object
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                description: UUID minted once per occurrence; consumers dedupe on it.
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                const: /warehouse/asrs-control
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                description: com.warehouse.wes.asrs-control.<entity>.<EventName>.
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                description: urn:warehouse:asrs-control:<events|analytics>:<EventName>:v1.
+                x-parser-schema-id: <anonymous-schema-8>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            properties:
+              type:
+                type: string
+                const: >-
+                  com.warehouse.wes.asrs-control.positionblock.StoragePositionUnblocked
+                x-parser-schema-id: <anonymous-schema-78>
+              data:
+                type: object
+                required:
+                  - block_id
+                  - asrs_id
+                  - unblocked_at
+                properties:
+                  block_id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-80>
+                  asrs_id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-81>
+                  unblocked_at:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-82>
+                  unblocked_by:
+                    type: string
+                    description: Who released it; absent when the caller did not say.
+                    x-parser-schema-id: <anonymous-schema-83>
+                x-parser-schema-id: <anonymous-schema-79>
+            x-parser-schema-id: <anonymous-schema-77>
+        x-parser-schema-id: StoragePositionUnblockedEvent
+      examples:
+        - name: released
+          summary: An operator released blk-7f21.
+          payload:
+            specversion: '1.0'
+            id: 81111111-2222-4333-8444-555555555555
+            source: /warehouse/asrs-control
+            type: >-
+              com.warehouse.wes.asrs-control.positionblock.StoragePositionUnblocked
+            subject: blk-7f21
+            time: '2026-11-20T09:00:00Z'
+            datacontenttype: application/json
+            dataschema: urn:warehouse:asrs-control:events:StoragePositionUnblocked:v1
+            data:
+              block_id: blk-7f21
+              asrs_id: ASRS1
+              unblocked_at: '2026-11-20T09:00:00Z'
+              unblocked_by: operator-7
+      messageId: asrs-control-StoragePositionUnblocked
     ContainerPresentedAtPortAnalytics:
       name: ContainerPresentedAtPort
       title: Container presented at port
@@ -2858,7 +3964,9 @@ components:
                   positions_free:
                     type: integer
                     minimum: 0
-                    description: Positions neither occupied nor reserved.
+                    description: Positions neither occupied
+                    reserved nor taken out of use by a position block (ADR 0007): null
+                    which counts the blocked position and an empty back behind a blocked front (never assigned).: null
                     x-parser-schema-id: <anonymous-schema-57>
                   open_jobs:
                     type: integer
@@ -2893,6 +4001,366 @@ components:
               open_jobs: 3
               measured_at: '2026-11-20T08:06:00Z'
       messageId: asrs-control-AsrsCapacityChangedAnalytics
+    ContainerDisplacedAtPortAnalytics:
+      name: ContainerDisplacedAtPort
+      title: Container displaced at a port
+      summary: >-
+        A retrieve presented its container on an output port that still held an
+        unconfirmed container.
+      description: >-
+        `type` =
+        `com.warehouse.wes.asrs-control.storagejob.ContainerDisplacedAtPort`;
+        subject = the storage job id that presented (`by_job_id`). The PLC is
+        the physical truth: the port now holds `by_container_id`; the displaced
+        container's pickup was never confirmed (ADR 0007). No rack position.
+      x-no-consumer-reason: >-
+        a fact for operators and analytics; no context on develop reacts to a
+        displaced container yet
+      contentType: application/cloudevents+json
+      tags:
+        - name: storagejob
+      payload:
+        allOf:
+          - type: object
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                description: UUID minted once per occurrence; consumers dedupe on it.
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                const: /warehouse/asrs-control
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                description: com.warehouse.wes.asrs-control.<entity>.<EventName>.
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                description: urn:warehouse:asrs-control:<events|analytics>:<EventName>:v1.
+                x-parser-schema-id: <anonymous-schema-8>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            properties:
+              type:
+                type: string
+                const: >-
+                  com.warehouse.wes.asrs-control.storagejob.ContainerDisplacedAtPort
+                x-parser-schema-id: <anonymous-schema-61>
+              data:
+                type: object
+                required:
+                  - asrs_id
+                  - port_id
+                  - displaced_container_id
+                  - by_job_id
+                  - by_container_id
+                  - displaced_at
+                properties:
+                  asrs_id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-63>
+                  port_id:
+                    type: string
+                    description: The output port.
+                    x-parser-schema-id: <anonymous-schema-64>
+                  displaced_container_id:
+                    type: string
+                    description: >-
+                      The container still recorded on the port; its pickup was
+                      never confirmed.
+                    x-parser-schema-id: <anonymous-schema-65>
+                  by_job_id:
+                    type: string
+                    description: The retrieve that presented over it.
+                    x-parser-schema-id: <anonymous-schema-66>
+                  by_container_id:
+                    type: string
+                    description: The container the PLC now has on the port.
+                    x-parser-schema-id: <anonymous-schema-67>
+                  displaced_at:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-68>
+                x-parser-schema-id: <anonymous-schema-62>
+            x-parser-schema-id: <anonymous-schema-60>
+        x-parser-schema-id: ContainerDisplacedAtPortEvent
+      examples:
+        - name: unconfirmed-pickup
+          summary: >-
+            C-0003 was still recorded on OUT1 when sj-9c03 presented C-0004
+            there.
+          payload:
+            specversion: '1.0'
+            id: 61111111-2222-4333-8444-555555555555
+            source: /warehouse/asrs-control
+            type: com.warehouse.wes.asrs-control.storagejob.ContainerDisplacedAtPort
+            subject: sj-9c03
+            time: '2026-11-20T08:07:00Z'
+            datacontenttype: application/json
+            dataschema: urn:warehouse:asrs-control:events:ContainerDisplacedAtPort:v1
+            data:
+              asrs_id: ASRS1
+              port_id: OUT1
+              displaced_container_id: C-0003
+              by_job_id: sj-9c03
+              by_container_id: C-0004
+              displaced_at: '2026-11-20T08:07:00Z'
+      messageId: asrs-control-ContainerDisplacedAtPortAnalytics
+    StoragePositionBlockedAnalytics:
+      name: StoragePositionBlocked
+      title: Storage position blocked
+      summary: A storage map mismatch took a rack position out of use.
+      description: >-
+        `type` =
+        `com.warehouse.wes.asrs-control.positionblock.StoragePositionBlocked`;
+        subject and key = the opaque `block_id`. The block is named by its id
+        and the storage job that found the mismatch; the rack position never
+        leaves the context (invariant 6, ADR 0007). Release it with `POST
+        /asrs/{asrsId}/position-blocks/{blockId}/releases`.
+      contentType: application/cloudevents+json
+      tags:
+        - name: positionblock
+      payload:
+        allOf:
+          - type: object
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                description: UUID minted once per occurrence; consumers dedupe on it.
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                const: /warehouse/asrs-control
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                description: com.warehouse.wes.asrs-control.<entity>.<EventName>.
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                description: urn:warehouse:asrs-control:<events|analytics>:<EventName>:v1.
+                x-parser-schema-id: <anonymous-schema-8>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            properties:
+              type:
+                type: string
+                const: >-
+                  com.warehouse.wes.asrs-control.positionblock.StoragePositionBlocked
+                x-parser-schema-id: <anonymous-schema-70>
+              data:
+                type: object
+                required:
+                  - block_id
+                  - asrs_id
+                  - storage_job_id
+                  - reason
+                  - blocked_at
+                properties:
+                  block_id:
+                    type: string
+                    description: Opaque id of the position block. Not a rack position.
+                    x-parser-schema-id: <anonymous-schema-72>
+                  asrs_id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-73>
+                  storage_job_id:
+                    type: string
+                    description: The storage job whose PLC report found the mismatch.
+                    x-parser-schema-id: <anonymous-schema-74>
+                  reason:
+                    type: string
+                    description: >-
+                      The PLC reason (POSITION_OCCUPIED,
+                      CONTAINER_NOT_AT_POSITION, POSITION_BLOCKED) or
+                      JOB_DONE_NOT_APPLICABLE.
+                    x-parser-schema-id: <anonymous-schema-75>
+                  blocked_at:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-76>
+                x-parser-schema-id: <anonymous-schema-71>
+            x-parser-schema-id: <anonymous-schema-69>
+        x-parser-schema-id: StoragePositionBlockedEvent
+      examples:
+        - name: position-occupied
+          summary: The PLC reported POSITION_OCCUPIED for store sj-9c01.
+          payload:
+            specversion: '1.0'
+            id: 71111111-2222-4333-8444-555555555555
+            source: /warehouse/asrs-control
+            type: >-
+              com.warehouse.wes.asrs-control.positionblock.StoragePositionBlocked
+            subject: blk-7f21
+            time: '2026-11-20T08:08:00Z'
+            datacontenttype: application/json
+            dataschema: urn:warehouse:asrs-control:events:StoragePositionBlocked:v1
+            data:
+              block_id: blk-7f21
+              asrs_id: ASRS1
+              storage_job_id: sj-9c01
+              reason: POSITION_OCCUPIED
+              blocked_at: '2026-11-20T08:08:00Z'
+      messageId: asrs-control-StoragePositionBlockedAnalytics
+    StoragePositionUnblockedAnalytics:
+      name: StoragePositionUnblocked
+      title: Storage position unblocked
+      summary: An operator released a position block; the position is in use again.
+      description: >-
+        `type` =
+        `com.warehouse.wes.asrs-control.positionblock.StoragePositionUnblocked`;
+        subject and key = the `block_id`. No rack position (invariant 6, ADR
+        0007).
+      contentType: application/cloudevents+json
+      tags:
+        - name: positionblock
+      payload:
+        allOf:
+          - type: object
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                description: UUID minted once per occurrence; consumers dedupe on it.
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                const: /warehouse/asrs-control
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                description: com.warehouse.wes.asrs-control.<entity>.<EventName>.
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                description: urn:warehouse:asrs-control:<events|analytics>:<EventName>:v1.
+                x-parser-schema-id: <anonymous-schema-8>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            properties:
+              type:
+                type: string
+                const: >-
+                  com.warehouse.wes.asrs-control.positionblock.StoragePositionUnblocked
+                x-parser-schema-id: <anonymous-schema-78>
+              data:
+                type: object
+                required:
+                  - block_id
+                  - asrs_id
+                  - unblocked_at
+                properties:
+                  block_id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-80>
+                  asrs_id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-81>
+                  unblocked_at:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-82>
+                  unblocked_by:
+                    type: string
+                    description: Who released it; absent when the caller did not say.
+                    x-parser-schema-id: <anonymous-schema-83>
+                x-parser-schema-id: <anonymous-schema-79>
+            x-parser-schema-id: <anonymous-schema-77>
+        x-parser-schema-id: StoragePositionUnblockedEvent
+      examples:
+        - name: released
+          summary: An operator released blk-7f21.
+          payload:
+            specversion: '1.0'
+            id: 81111111-2222-4333-8444-555555555555
+            source: /warehouse/asrs-control
+            type: >-
+              com.warehouse.wes.asrs-control.positionblock.StoragePositionUnblocked
+            subject: blk-7f21
+            time: '2026-11-20T09:00:00Z'
+            datacontenttype: application/json
+            dataschema: urn:warehouse:asrs-control:events:StoragePositionUnblocked:v1
+            data:
+              block_id: blk-7f21
+              asrs_id: ASRS1
+              unblocked_at: '2026-11-20T09:00:00Z'
+              unblocked_by: operator-7
+      messageId: asrs-control-StoragePositionUnblockedAnalytics
   schemas:
     CloudEventEnvelope:
       type: object
@@ -3448,7 +4916,9 @@ components:
                 positions_free:
                   type: integer
                   minimum: 0
-                  description: Positions neither occupied nor reserved.
+                  description: Positions neither occupied
+                  reserved nor taken out of use by a position block (ADR 0007): null
+                  which counts the blocked position and an empty back behind a blocked front (never assigned).: null
                   x-parser-schema-id: <anonymous-schema-57>
                 open_jobs:
                   type: integer
@@ -3462,6 +4932,261 @@ components:
               x-parser-schema-id: <anonymous-schema-52>
           x-parser-schema-id: <anonymous-schema-50>
       x-parser-schema-id: AsrsCapacityChangedEvent
+    ContainerDisplacedAtPortEvent:
+      allOf:
+        - type: object
+          required:
+            - specversion
+            - id
+            - source
+            - type
+            - subject
+            - time
+            - datacontenttype
+            - dataschema
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-1>
+            id:
+              type: string
+              description: UUID minted once per occurrence; consumers dedupe on it.
+              x-parser-schema-id: <anonymous-schema-2>
+            source:
+              type: string
+              const: /warehouse/asrs-control
+              x-parser-schema-id: <anonymous-schema-3>
+            type:
+              type: string
+              description: com.warehouse.wes.asrs-control.<entity>.<EventName>.
+              x-parser-schema-id: <anonymous-schema-4>
+            subject:
+              type: string
+              x-parser-schema-id: <anonymous-schema-5>
+            time:
+              type: string
+              format: date-time
+              x-parser-schema-id: <anonymous-schema-6>
+            datacontenttype:
+              type: string
+              const: application/json
+              x-parser-schema-id: <anonymous-schema-7>
+            dataschema:
+              type: string
+              description: urn:warehouse:asrs-control:<events|analytics>:<EventName>:v1.
+              x-parser-schema-id: <anonymous-schema-8>
+          x-parser-schema-id: CloudEventEnvelope
+        - type: object
+          properties:
+            type:
+              type: string
+              const: >-
+                com.warehouse.wes.asrs-control.storagejob.ContainerDisplacedAtPort
+              x-parser-schema-id: <anonymous-schema-61>
+            data:
+              type: object
+              required:
+                - asrs_id
+                - port_id
+                - displaced_container_id
+                - by_job_id
+                - by_container_id
+                - displaced_at
+              properties:
+                asrs_id:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-63>
+                port_id:
+                  type: string
+                  description: The output port.
+                  x-parser-schema-id: <anonymous-schema-64>
+                displaced_container_id:
+                  type: string
+                  description: >-
+                    The container still recorded on the port; its pickup was
+                    never confirmed.
+                  x-parser-schema-id: <anonymous-schema-65>
+                by_job_id:
+                  type: string
+                  description: The retrieve that presented over it.
+                  x-parser-schema-id: <anonymous-schema-66>
+                by_container_id:
+                  type: string
+                  description: The container the PLC now has on the port.
+                  x-parser-schema-id: <anonymous-schema-67>
+                displaced_at:
+                  type: string
+                  format: date-time
+                  x-parser-schema-id: <anonymous-schema-68>
+              x-parser-schema-id: <anonymous-schema-62>
+          x-parser-schema-id: <anonymous-schema-60>
+      x-parser-schema-id: ContainerDisplacedAtPortEvent
+    StoragePositionBlockedEvent:
+      allOf:
+        - type: object
+          required:
+            - specversion
+            - id
+            - source
+            - type
+            - subject
+            - time
+            - datacontenttype
+            - dataschema
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-1>
+            id:
+              type: string
+              description: UUID minted once per occurrence; consumers dedupe on it.
+              x-parser-schema-id: <anonymous-schema-2>
+            source:
+              type: string
+              const: /warehouse/asrs-control
+              x-parser-schema-id: <anonymous-schema-3>
+            type:
+              type: string
+              description: com.warehouse.wes.asrs-control.<entity>.<EventName>.
+              x-parser-schema-id: <anonymous-schema-4>
+            subject:
+              type: string
+              x-parser-schema-id: <anonymous-schema-5>
+            time:
+              type: string
+              format: date-time
+              x-parser-schema-id: <anonymous-schema-6>
+            datacontenttype:
+              type: string
+              const: application/json
+              x-parser-schema-id: <anonymous-schema-7>
+            dataschema:
+              type: string
+              description: urn:warehouse:asrs-control:<events|analytics>:<EventName>:v1.
+              x-parser-schema-id: <anonymous-schema-8>
+          x-parser-schema-id: CloudEventEnvelope
+        - type: object
+          properties:
+            type:
+              type: string
+              const: >-
+                com.warehouse.wes.asrs-control.positionblock.StoragePositionBlocked
+              x-parser-schema-id: <anonymous-schema-70>
+            data:
+              type: object
+              required:
+                - block_id
+                - asrs_id
+                - storage_job_id
+                - reason
+                - blocked_at
+              properties:
+                block_id:
+                  type: string
+                  description: Opaque id of the position block. Not a rack position.
+                  x-parser-schema-id: <anonymous-schema-72>
+                asrs_id:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-73>
+                storage_job_id:
+                  type: string
+                  description: The storage job whose PLC report found the mismatch.
+                  x-parser-schema-id: <anonymous-schema-74>
+                reason:
+                  type: string
+                  description: >-
+                    The PLC reason (POSITION_OCCUPIED,
+                    CONTAINER_NOT_AT_POSITION, POSITION_BLOCKED) or
+                    JOB_DONE_NOT_APPLICABLE.
+                  x-parser-schema-id: <anonymous-schema-75>
+                blocked_at:
+                  type: string
+                  format: date-time
+                  x-parser-schema-id: <anonymous-schema-76>
+              x-parser-schema-id: <anonymous-schema-71>
+          x-parser-schema-id: <anonymous-schema-69>
+      x-parser-schema-id: StoragePositionBlockedEvent
+    StoragePositionUnblockedEvent:
+      allOf:
+        - type: object
+          required:
+            - specversion
+            - id
+            - source
+            - type
+            - subject
+            - time
+            - datacontenttype
+            - dataschema
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-1>
+            id:
+              type: string
+              description: UUID minted once per occurrence; consumers dedupe on it.
+              x-parser-schema-id: <anonymous-schema-2>
+            source:
+              type: string
+              const: /warehouse/asrs-control
+              x-parser-schema-id: <anonymous-schema-3>
+            type:
+              type: string
+              description: com.warehouse.wes.asrs-control.<entity>.<EventName>.
+              x-parser-schema-id: <anonymous-schema-4>
+            subject:
+              type: string
+              x-parser-schema-id: <anonymous-schema-5>
+            time:
+              type: string
+              format: date-time
+              x-parser-schema-id: <anonymous-schema-6>
+            datacontenttype:
+              type: string
+              const: application/json
+              x-parser-schema-id: <anonymous-schema-7>
+            dataschema:
+              type: string
+              description: urn:warehouse:asrs-control:<events|analytics>:<EventName>:v1.
+              x-parser-schema-id: <anonymous-schema-8>
+          x-parser-schema-id: CloudEventEnvelope
+        - type: object
+          properties:
+            type:
+              type: string
+              const: >-
+                com.warehouse.wes.asrs-control.positionblock.StoragePositionUnblocked
+              x-parser-schema-id: <anonymous-schema-78>
+            data:
+              type: object
+              required:
+                - block_id
+                - asrs_id
+                - unblocked_at
+              properties:
+                block_id:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-80>
+                asrs_id:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-81>
+                unblocked_at:
+                  type: string
+                  format: date-time
+                  x-parser-schema-id: <anonymous-schema-82>
+                unblocked_by:
+                  type: string
+                  description: Who released it; absent when the caller did not say.
+                  x-parser-schema-id: <anonymous-schema-83>
+              x-parser-schema-id: <anonymous-schema-79>
+          x-parser-schema-id: <anonymous-schema-77>
+      x-parser-schema-id: StoragePositionUnblockedEvent
     TelegramPosition:
       type: object
       required:
@@ -3474,15 +5199,15 @@ components:
         aisle:
           type: integer
           minimum: 1
-          x-parser-schema-id: <anonymous-schema-60>
+          x-parser-schema-id: <anonymous-schema-84>
         level:
           type: integer
           minimum: 1
-          x-parser-schema-id: <anonymous-schema-61>
+          x-parser-schema-id: <anonymous-schema-85>
         slot:
           type: integer
           minimum: 1
-          x-parser-schema-id: <anonymous-schema-62>
+          x-parser-schema-id: <anonymous-schema-86>
         depth:
           type: integer
           enum:
@@ -3490,7 +5215,7 @@ components:
             - 2
           description: 1 front
           2 back (double-deep racks only).: null
-          x-parser-schema-id: <anonymous-schema-63>
+          x-parser-schema-id: <anonymous-schema-87>
       x-parser-schema-id: TelegramPosition
     TelegramBase:
       type: object
@@ -3502,17 +5227,17 @@ components:
         telegramId:
           type: string
           description: A UUID; a retransmission keeps it, the receiver dedupes on it.
-          x-parser-schema-id: <anonymous-schema-64>
+          x-parser-schema-id: <anonymous-schema-88>
         type:
           type: string
-          x-parser-schema-id: <anonymous-schema-65>
+          x-parser-schema-id: <anonymous-schema-89>
         timestamp:
           type: string
           description: >-
             RFC 3339 UTC with milliseconds (`2006-01-02T15:04:05.000Z`). On up
             telegrams it is the PLC's (simulated) time and becomes
             `plc_timestamp` on the events.
-          x-parser-schema-id: <anonymous-schema-66>
+          x-parser-schema-id: <anonymous-schema-90>
       x-parser-schema-id: TelegramBase
     StoreTelegram:
       allOf:
@@ -3525,17 +5250,17 @@ components:
             telegramId:
               type: string
               description: A UUID; a retransmission keeps it, the receiver dedupes on it.
-              x-parser-schema-id: <anonymous-schema-64>
+              x-parser-schema-id: <anonymous-schema-88>
             type:
               type: string
-              x-parser-schema-id: <anonymous-schema-65>
+              x-parser-schema-id: <anonymous-schema-89>
             timestamp:
               type: string
               description: >-
                 RFC 3339 UTC with milliseconds (`2006-01-02T15:04:05.000Z`). On
                 up telegrams it is the PLC's (simulated) time and becomes
                 `plc_timestamp` on the events.
-              x-parser-schema-id: <anonymous-schema-66>
+              x-parser-schema-id: <anonymous-schema-90>
           x-parser-schema-id: TelegramBase
         - type: object
           required:
@@ -3547,17 +5272,17 @@ components:
             type:
               type: string
               const: STORE
-              x-parser-schema-id: <anonymous-schema-68>
+              x-parser-schema-id: <anonymous-schema-92>
             jobId:
               type: string
-              x-parser-schema-id: <anonymous-schema-69>
+              x-parser-schema-id: <anonymous-schema-93>
             containerId:
               type: string
-              x-parser-schema-id: <anonymous-schema-70>
+              x-parser-schema-id: <anonymous-schema-94>
             portId:
               type: string
               description: Input port.
-              x-parser-schema-id: <anonymous-schema-71>
+              x-parser-schema-id: <anonymous-schema-95>
             to:
               type: object
               required:
@@ -3570,15 +5295,15 @@ components:
                 aisle:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-60>
+                  x-parser-schema-id: <anonymous-schema-84>
                 level:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-61>
+                  x-parser-schema-id: <anonymous-schema-85>
                 slot:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-62>
+                  x-parser-schema-id: <anonymous-schema-86>
                 depth:
                   type: integer
                   enum:
@@ -3586,9 +5311,9 @@ components:
                     - 2
                   description: 1 front
                   2 back (double-deep racks only).: null
-                  x-parser-schema-id: <anonymous-schema-63>
+                  x-parser-schema-id: <anonymous-schema-87>
               x-parser-schema-id: TelegramPosition
-          x-parser-schema-id: <anonymous-schema-67>
+          x-parser-schema-id: <anonymous-schema-91>
       x-parser-schema-id: StoreTelegram
     RetrieveTelegram:
       allOf:
@@ -3601,17 +5326,17 @@ components:
             telegramId:
               type: string
               description: A UUID; a retransmission keeps it, the receiver dedupes on it.
-              x-parser-schema-id: <anonymous-schema-64>
+              x-parser-schema-id: <anonymous-schema-88>
             type:
               type: string
-              x-parser-schema-id: <anonymous-schema-65>
+              x-parser-schema-id: <anonymous-schema-89>
             timestamp:
               type: string
               description: >-
                 RFC 3339 UTC with milliseconds (`2006-01-02T15:04:05.000Z`). On
                 up telegrams it is the PLC's (simulated) time and becomes
                 `plc_timestamp` on the events.
-              x-parser-schema-id: <anonymous-schema-66>
+              x-parser-schema-id: <anonymous-schema-90>
           x-parser-schema-id: TelegramBase
         - type: object
           required:
@@ -3623,17 +5348,17 @@ components:
             type:
               type: string
               const: RETRIEVE
-              x-parser-schema-id: <anonymous-schema-73>
+              x-parser-schema-id: <anonymous-schema-97>
             jobId:
               type: string
-              x-parser-schema-id: <anonymous-schema-74>
+              x-parser-schema-id: <anonymous-schema-98>
             containerId:
               type: string
-              x-parser-schema-id: <anonymous-schema-75>
+              x-parser-schema-id: <anonymous-schema-99>
             portId:
               type: string
               description: Output port.
-              x-parser-schema-id: <anonymous-schema-76>
+              x-parser-schema-id: <anonymous-schema-100>
             from:
               type: object
               required:
@@ -3646,15 +5371,15 @@ components:
                 aisle:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-60>
+                  x-parser-schema-id: <anonymous-schema-84>
                 level:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-61>
+                  x-parser-schema-id: <anonymous-schema-85>
                 slot:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-62>
+                  x-parser-schema-id: <anonymous-schema-86>
                 depth:
                   type: integer
                   enum:
@@ -3662,9 +5387,9 @@ components:
                     - 2
                   description: 1 front
                   2 back (double-deep racks only).: null
-                  x-parser-schema-id: <anonymous-schema-63>
+                  x-parser-schema-id: <anonymous-schema-87>
               x-parser-schema-id: TelegramPosition
-          x-parser-schema-id: <anonymous-schema-72>
+          x-parser-schema-id: <anonymous-schema-96>
       x-parser-schema-id: RetrieveTelegram
     MoveTelegram:
       allOf:
@@ -3677,17 +5402,17 @@ components:
             telegramId:
               type: string
               description: A UUID; a retransmission keeps it, the receiver dedupes on it.
-              x-parser-schema-id: <anonymous-schema-64>
+              x-parser-schema-id: <anonymous-schema-88>
             type:
               type: string
-              x-parser-schema-id: <anonymous-schema-65>
+              x-parser-schema-id: <anonymous-schema-89>
             timestamp:
               type: string
               description: >-
                 RFC 3339 UTC with milliseconds (`2006-01-02T15:04:05.000Z`). On
                 up telegrams it is the PLC's (simulated) time and becomes
                 `plc_timestamp` on the events.
-              x-parser-schema-id: <anonymous-schema-66>
+              x-parser-schema-id: <anonymous-schema-90>
           x-parser-schema-id: TelegramBase
         - type: object
           required:
@@ -3699,13 +5424,13 @@ components:
             type:
               type: string
               const: MOVE
-              x-parser-schema-id: <anonymous-schema-78>
+              x-parser-schema-id: <anonymous-schema-102>
             jobId:
               type: string
-              x-parser-schema-id: <anonymous-schema-79>
+              x-parser-schema-id: <anonymous-schema-103>
             containerId:
               type: string
-              x-parser-schema-id: <anonymous-schema-80>
+              x-parser-schema-id: <anonymous-schema-104>
             from:
               type: object
               required:
@@ -3718,15 +5443,15 @@ components:
                 aisle:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-60>
+                  x-parser-schema-id: <anonymous-schema-84>
                 level:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-61>
+                  x-parser-schema-id: <anonymous-schema-85>
                 slot:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-62>
+                  x-parser-schema-id: <anonymous-schema-86>
                 depth:
                   type: integer
                   enum:
@@ -3734,7 +5459,7 @@ components:
                     - 2
                   description: 1 front
                   2 back (double-deep racks only).: null
-                  x-parser-schema-id: <anonymous-schema-63>
+                  x-parser-schema-id: <anonymous-schema-87>
               x-parser-schema-id: TelegramPosition
             to:
               type: object
@@ -3748,15 +5473,15 @@ components:
                 aisle:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-60>
+                  x-parser-schema-id: <anonymous-schema-84>
                 level:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-61>
+                  x-parser-schema-id: <anonymous-schema-85>
                 slot:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-62>
+                  x-parser-schema-id: <anonymous-schema-86>
                 depth:
                   type: integer
                   enum:
@@ -3764,9 +5489,9 @@ components:
                     - 2
                   description: 1 front
                   2 back (double-deep racks only).: null
-                  x-parser-schema-id: <anonymous-schema-63>
+                  x-parser-schema-id: <anonymous-schema-87>
               x-parser-schema-id: TelegramPosition
-          x-parser-schema-id: <anonymous-schema-77>
+          x-parser-schema-id: <anonymous-schema-101>
       x-parser-schema-id: MoveTelegram
     CancelTelegram:
       allOf:
@@ -3779,17 +5504,17 @@ components:
             telegramId:
               type: string
               description: A UUID; a retransmission keeps it, the receiver dedupes on it.
-              x-parser-schema-id: <anonymous-schema-64>
+              x-parser-schema-id: <anonymous-schema-88>
             type:
               type: string
-              x-parser-schema-id: <anonymous-schema-65>
+              x-parser-schema-id: <anonymous-schema-89>
             timestamp:
               type: string
               description: >-
                 RFC 3339 UTC with milliseconds (`2006-01-02T15:04:05.000Z`). On
                 up telegrams it is the PLC's (simulated) time and becomes
                 `plc_timestamp` on the events.
-              x-parser-schema-id: <anonymous-schema-66>
+              x-parser-schema-id: <anonymous-schema-90>
           x-parser-schema-id: TelegramBase
         - type: object
           required:
@@ -3798,11 +5523,11 @@ components:
             type:
               type: string
               const: CANCEL
-              x-parser-schema-id: <anonymous-schema-82>
+              x-parser-schema-id: <anonymous-schema-106>
             jobId:
               type: string
-              x-parser-schema-id: <anonymous-schema-83>
-          x-parser-schema-id: <anonymous-schema-81>
+              x-parser-schema-id: <anonymous-schema-107>
+          x-parser-schema-id: <anonymous-schema-105>
       x-parser-schema-id: CancelTelegram
     StateRequestTelegram:
       allOf:
@@ -3815,25 +5540,25 @@ components:
             telegramId:
               type: string
               description: A UUID; a retransmission keeps it, the receiver dedupes on it.
-              x-parser-schema-id: <anonymous-schema-64>
+              x-parser-schema-id: <anonymous-schema-88>
             type:
               type: string
-              x-parser-schema-id: <anonymous-schema-65>
+              x-parser-schema-id: <anonymous-schema-89>
             timestamp:
               type: string
               description: >-
                 RFC 3339 UTC with milliseconds (`2006-01-02T15:04:05.000Z`). On
                 up telegrams it is the PLC's (simulated) time and becomes
                 `plc_timestamp` on the events.
-              x-parser-schema-id: <anonymous-schema-66>
+              x-parser-schema-id: <anonymous-schema-90>
           x-parser-schema-id: TelegramBase
         - type: object
           properties:
             type:
               type: string
               const: STATE_REQUEST
-              x-parser-schema-id: <anonymous-schema-85>
-          x-parser-schema-id: <anonymous-schema-84>
+              x-parser-schema-id: <anonymous-schema-109>
+          x-parser-schema-id: <anonymous-schema-108>
       x-parser-schema-id: StateRequestTelegram
     AckTelegram:
       allOf:
@@ -3846,17 +5571,17 @@ components:
             telegramId:
               type: string
               description: A UUID; a retransmission keeps it, the receiver dedupes on it.
-              x-parser-schema-id: <anonymous-schema-64>
+              x-parser-schema-id: <anonymous-schema-88>
             type:
               type: string
-              x-parser-schema-id: <anonymous-schema-65>
+              x-parser-schema-id: <anonymous-schema-89>
             timestamp:
               type: string
               description: >-
                 RFC 3339 UTC with milliseconds (`2006-01-02T15:04:05.000Z`). On
                 up telegrams it is the PLC's (simulated) time and becomes
                 `plc_timestamp` on the events.
-              x-parser-schema-id: <anonymous-schema-66>
+              x-parser-schema-id: <anonymous-schema-90>
           x-parser-schema-id: TelegramBase
         - type: object
           required:
@@ -3866,14 +5591,14 @@ components:
             type:
               type: string
               const: ACK
-              x-parser-schema-id: <anonymous-schema-87>
+              x-parser-schema-id: <anonymous-schema-111>
             ackTelegramId:
               type: string
               description: The telegramId being acknowledged.
-              x-parser-schema-id: <anonymous-schema-88>
+              x-parser-schema-id: <anonymous-schema-112>
             accepted:
               type: boolean
-              x-parser-schema-id: <anonymous-schema-89>
+              x-parser-schema-id: <anonymous-schema-113>
             reason:
               type: string
               description: >-
@@ -3891,8 +5616,8 @@ components:
                 - JOB_RUNNING
                 - MALFORMED
                 - NOT_READY
-              x-parser-schema-id: <anonymous-schema-90>
-          x-parser-schema-id: <anonymous-schema-86>
+              x-parser-schema-id: <anonymous-schema-114>
+          x-parser-schema-id: <anonymous-schema-110>
       x-parser-schema-id: AckTelegram
     JobDoneTelegram:
       allOf:
@@ -3905,17 +5630,17 @@ components:
             telegramId:
               type: string
               description: A UUID; a retransmission keeps it, the receiver dedupes on it.
-              x-parser-schema-id: <anonymous-schema-64>
+              x-parser-schema-id: <anonymous-schema-88>
             type:
               type: string
-              x-parser-schema-id: <anonymous-schema-65>
+              x-parser-schema-id: <anonymous-schema-89>
             timestamp:
               type: string
               description: >-
                 RFC 3339 UTC with milliseconds (`2006-01-02T15:04:05.000Z`). On
                 up telegrams it is the PLC's (simulated) time and becomes
                 `plc_timestamp` on the events.
-              x-parser-schema-id: <anonymous-schema-66>
+              x-parser-schema-id: <anonymous-schema-90>
           x-parser-schema-id: TelegramBase
         - type: object
           required:
@@ -3924,11 +5649,11 @@ components:
             type:
               type: string
               const: JOB_DONE
-              x-parser-schema-id: <anonymous-schema-92>
+              x-parser-schema-id: <anonymous-schema-116>
             jobId:
               type: string
-              x-parser-schema-id: <anonymous-schema-93>
-          x-parser-schema-id: <anonymous-schema-91>
+              x-parser-schema-id: <anonymous-schema-117>
+          x-parser-schema-id: <anonymous-schema-115>
       x-parser-schema-id: JobDoneTelegram
     JobFailedTelegram:
       allOf:
@@ -3941,17 +5666,17 @@ components:
             telegramId:
               type: string
               description: A UUID; a retransmission keeps it, the receiver dedupes on it.
-              x-parser-schema-id: <anonymous-schema-64>
+              x-parser-schema-id: <anonymous-schema-88>
             type:
               type: string
-              x-parser-schema-id: <anonymous-schema-65>
+              x-parser-schema-id: <anonymous-schema-89>
             timestamp:
               type: string
               description: >-
                 RFC 3339 UTC with milliseconds (`2006-01-02T15:04:05.000Z`). On
                 up telegrams it is the PLC's (simulated) time and becomes
                 `plc_timestamp` on the events.
-              x-parser-schema-id: <anonymous-schema-66>
+              x-parser-schema-id: <anonymous-schema-90>
           x-parser-schema-id: TelegramBase
         - type: object
           required:
@@ -3961,10 +5686,10 @@ components:
             type:
               type: string
               const: JOB_FAILED
-              x-parser-schema-id: <anonymous-schema-95>
+              x-parser-schema-id: <anonymous-schema-119>
             jobId:
               type: string
-              x-parser-schema-id: <anonymous-schema-96>
+              x-parser-schema-id: <anonymous-schema-120>
             reason:
               type: string
               description: Bare code.
@@ -3974,8 +5699,8 @@ components:
                 - POSITION_OCCUPIED
                 - POSITION_BLOCKED
                 - PORT_OCCUPIED
-              x-parser-schema-id: <anonymous-schema-97>
-          x-parser-schema-id: <anonymous-schema-94>
+              x-parser-schema-id: <anonymous-schema-121>
+          x-parser-schema-id: <anonymous-schema-118>
       x-parser-schema-id: JobFailedTelegram
     UnitStateTelegram:
       allOf:
@@ -3988,17 +5713,17 @@ components:
             telegramId:
               type: string
               description: A UUID; a retransmission keeps it, the receiver dedupes on it.
-              x-parser-schema-id: <anonymous-schema-64>
+              x-parser-schema-id: <anonymous-schema-88>
             type:
               type: string
-              x-parser-schema-id: <anonymous-schema-65>
+              x-parser-schema-id: <anonymous-schema-89>
             timestamp:
               type: string
               description: >-
                 RFC 3339 UTC with milliseconds (`2006-01-02T15:04:05.000Z`). On
                 up telegrams it is the PLC's (simulated) time and becomes
                 `plc_timestamp` on the events.
-              x-parser-schema-id: <anonymous-schema-66>
+              x-parser-schema-id: <anonymous-schema-90>
           x-parser-schema-id: TelegramBase
         - type: object
           required:
@@ -4008,11 +5733,11 @@ components:
             type:
               type: string
               const: UNIT_STATE
-              x-parser-schema-id: <anonymous-schema-99>
+              x-parser-schema-id: <anonymous-schema-123>
             unitId:
               type: string
               description: A<aisle>.
-              x-parser-schema-id: <anonymous-schema-100>
+              x-parser-schema-id: <anonymous-schema-124>
             state:
               type: string
               enum:
@@ -4020,8 +5745,8 @@ components:
                 - EXECUTE
                 - HELD
               description: PackML names; protocol v1 sends no other state.
-              x-parser-schema-id: <anonymous-schema-101>
-          x-parser-schema-id: <anonymous-schema-98>
+              x-parser-schema-id: <anonymous-schema-125>
+          x-parser-schema-id: <anonymous-schema-122>
       x-parser-schema-id: UnitStateTelegram
     PortArrivalTelegram:
       allOf:
@@ -4034,17 +5759,17 @@ components:
             telegramId:
               type: string
               description: A UUID; a retransmission keeps it, the receiver dedupes on it.
-              x-parser-schema-id: <anonymous-schema-64>
+              x-parser-schema-id: <anonymous-schema-88>
             type:
               type: string
-              x-parser-schema-id: <anonymous-schema-65>
+              x-parser-schema-id: <anonymous-schema-89>
             timestamp:
               type: string
               description: >-
                 RFC 3339 UTC with milliseconds (`2006-01-02T15:04:05.000Z`). On
                 up telegrams it is the PLC's (simulated) time and becomes
                 `plc_timestamp` on the events.
-              x-parser-schema-id: <anonymous-schema-66>
+              x-parser-schema-id: <anonymous-schema-90>
           x-parser-schema-id: TelegramBase
         - type: object
           required:
@@ -4053,15 +5778,15 @@ components:
             type:
               type: string
               const: PORT_ARRIVAL
-              x-parser-schema-id: <anonymous-schema-103>
+              x-parser-schema-id: <anonymous-schema-127>
             containerId:
               type: string
               description: What the port read; absent means no-read.
-              x-parser-schema-id: <anonymous-schema-104>
+              x-parser-schema-id: <anonymous-schema-128>
             portId:
               type: string
-              x-parser-schema-id: <anonymous-schema-105>
-          x-parser-schema-id: <anonymous-schema-102>
+              x-parser-schema-id: <anonymous-schema-129>
+          x-parser-schema-id: <anonymous-schema-126>
       x-parser-schema-id: PortArrivalTelegram
 x-parser-spec-parsed: true
 x-parser-api-version: 3

@@ -158,8 +158,11 @@ paths:
   /associates/{id}/certifications:
     post:
       operationId: certifyAssociate
-      summary: Add a certification to an associate
-      description: Adds a named qualification (e.g. "pack", "hazmat", "pick") to an already-started AssociateShift, raising AssociateCertified. An associate untrained on a path cannot be assigned to it (see POST /associates/{id}/assignments). Adding a certification the associate already holds is a no-op on state (set semantics) but still re-raises the event and returns 204 — certifications are not independently addressable sub-resources, so this returns 204 rather than 201.
+      deprecated: true
+      summary: DEPRECATED -- qualifications are owned by workforce-scheduling. Add a certification to an associate
+      description: |-
+        DEPRECATED (ADR 0047). workforce-scheduling owns the qualification registry now: grant a qualification there (POST /work-profiles/{associate_id}/qualifications on that service) and this context receives it as the QualificationGranted event, keeps a local copy, and lets AssignLabor accept the union of that copy and the certifications added here. This route keeps working, unchanged, during the strangler window; every response carries the header `Deprecation: true`. A later ADR ends it (answering 410 Gone) once its exit criteria hold.
+        Adds a named qualification (e.g. "pack", "hazmat", "pick") to an already-started AssociateShift, raising AssociateCertified. An associate untrained on a path cannot be assigned to it (see POST /associates/{id}/assignments). Adding a certification the associate already holds is a no-op on state (set semantics) but still re-raises the event and returns 204 — certifications are not independently addressable sub-resources, so this returns 204 rather than 201.
       tags:
         - Associates
       parameters:
@@ -178,6 +181,8 @@ paths:
           headers:
             Idempotency-Replayed:
               $ref: '#/components/headers/IdempotencyReplayed'
+            Deprecation:
+              $ref: '#/components/headers/Deprecation'
           description: Certification added. No response body.
         '400':
           $ref: '#/components/responses/BadRequest'
@@ -185,6 +190,9 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           description: Conflict — the associate's shift has already ended (associate-shift-ended), or this associate's roster entry was concurrently modified by another request between when it was read and when this write was attempted (concurrent-modification, ADR 0021); reload and retry. Also returned (idempotency-key-reused) when the Idempotency-Key was already used with a different request (method, path or body).
+          headers:
+            Deprecation:
+              $ref: '#/components/headers/Deprecation'
           content:
             application/problem+json:
               schema:
@@ -367,7 +375,7 @@ paths:
     post:
       operationId: assignLabor
       summary: Assign an associate to a path
-      description: 'Puts an associate on pathId for a new interval, raising LaborAssigned (first assignment) or LaborReassigned (an assignment was already active). The "exactly one ACTIVE assignment per associate" invariant is enforced by construction, not by rejecting a second call: if the associate already has an active assignment, it is closed first (its hours are logged against the associate''s shift) and the new one starts — this matches how rebalancing actually happens on the floor, a supervisor moves someone without first "unassigning" them. The assignment requires the associate hold the path''s required certification (by convention, the Certification with the same name as the PathId — e.g. path "pack" requires certification "pack"), and is rejected if the associate is currently on a logged break or their shift has ended. Because each call closes the prior interval and raises an event, a blind retry would double-apply it, so this route is protected by the Idempotency-Key header (ADR-0027, ADR-0044): a retried request with the same key and body replays the first response — unless the first answer was RETRYABLE (e.g. certification-required, associate-on-break, concurrent-modification), which is not stored: the key is released and the retry executes again once the state allows it.'
+      description: 'Puts an associate on pathId for a new interval, raising LaborAssigned (first assignment) or LaborReassigned (an assignment was already active). The "exactly one ACTIVE assignment per associate" invariant is enforced by construction, not by rejecting a second call: if the associate already has an active assignment, it is closed first (its hours are logged against the associate''s shift) and the new one starts — this matches how rebalancing actually happens on the floor, a supervisor moves someone without first "unassigning" them. The assignment requires the associate hold the path''s required certification (by convention, the Certification with the same name as the PathId — e.g. path "pack" requires certification "pack"), and is rejected if the associate is currently on a logged break or their shift has ended. The associate holds it when EITHER their own certification list (POST /associates/{id}/certifications, deprecated) has that string OR the local copy of workforce-scheduling''s qualifications (ADR 0047) holds a non-revoked qualification of exactly that name -- compared byte for byte, case included -- whose window contains today''s UTC date, both ends inclusive. Because each call closes the prior interval and raises an event, a blind retry would double-apply it, so this route is protected by the Idempotency-Key header (ADR-0027, ADR-0044): a retried request with the same key and body replays the first response — unless the first answer was RETRYABLE (e.g. certification-required, associate-on-break, concurrent-modification), which is not stored: the key is released and the retry executes again once the state allows it.'
       tags:
         - Assignments
       parameters:
@@ -405,7 +413,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Conflict — the associate lacks the required certification for this path (certification-required), is currently on a logged break (associate-on-break), their shift has ended (associate-shift-ended), closing the prior active assignment would push logged hours over the configured max per shift (max-hours-exceeded), or this associate's roster entry or active assignment was concurrently modified by another request between when it was read and when this write was attempted (concurrent-modification, ADR 0021); reload and retry. Also returned (idempotency-key-reused) when the Idempotency-Key was already used with a different request (method, path or body).
+          description: Conflict — the associate lacks the required certification for this path (certification-required), is currently on a logged break (associate-on-break), their shift has ended (associate-shift-ended), closing the prior active assignment would push logged hours over the configured max per shift (max-hours-exceeded), the prior assignment's interval is negative because the server clock is behind its start (invalid-hours; it passes once the clock has caught up), or this associate's roster entry or active assignment was concurrently modified by another request between when it was read and when this write was attempted (concurrent-modification, ADR 0021); reload and retry. Also returned (idempotency-key-reused) when the Idempotency-Key was already used with a different request (method, path or body).
           content:
             application/problem+json:
               schema:
@@ -681,7 +689,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Conflict — closing the active assignment's hours would exceed the configured max hours per shift (max-hours-exceeded), or this associate's roster entry or active assignment was concurrently modified by another request between when it was read and when this write was attempted (concurrent-modification, ADR 0021); reload and retry. Also returned (idempotency-key-reused) when the Idempotency-Key was already used with a different request (method, path or body).
+          description: Conflict — closing the active assignment's hours would exceed the configured max hours per shift (max-hours-exceeded), the assignment's interval is negative because the server clock is behind its start (invalid-hours; it passes once the clock has caught up), or this associate's roster entry or active assignment was concurrently modified by another request between when it was read and when this write was attempted (concurrent-modification, ADR 0021); reload and retry. Also returned (idempotency-key-reused) when the Idempotency-Key was already used with a different request (method, path or body).
           content:
             application/problem+json:
               schema:
@@ -778,6 +786,12 @@ components:
         pattern: ^[!-~]([ -~]{0,126}[!-~])?[ \t]*$
       example: 3f1d6a4e-9c0b-4a39-8f0f-5b2d1c7e9a10
   headers:
+    Deprecation:
+      description: '`true` when the route that answered is deprecated; absent otherwise. POST /associates/{id}/certifications carries it on EVERY response, errors included: qualifications are owned by workforce-scheduling now (ADR 0047). The shared error responses below declare it because a deprecated route answers them too.'
+      schema:
+        type: string
+        enum:
+          - 'true'
     IdempotencyReplayed:
       description: '"true" when this answer is the stored replay of an earlier request with the same Idempotency-Key and fingerprint; absent on the first execution.'
       schema:
@@ -787,6 +801,9 @@ components:
   responses:
     BadRequest:
       description: 'Malformed JSON body, or a required field was missing/empty (empty-associate-id, empty-path-id, empty-certification, missing-building-id -- neither siteCode nor its deprecated alias buildingId was sent --, missing-shift-id, missing-charge, unknown-path-id -- a pathId the process-path catalogue does not declare --, or malformed-request-body). The two staffing-gap list routes also answer 400 for a bad paging query: invalid-limit (not an integer 1-500, empty or repeated), invalid-cursor (undecodable or repeated) and unknown-query-parameter (any query parameter other than limit, cursor and, on the deprecated route, siteCode). On every POST a missing Idempotency-Key header is also a 400 (idempotency-key-required) and a malformed one (not 1-128 printable ASCII starting and ending with a visible character) a 400 (idempotency-key-invalid).'
+      headers:
+        Deprecation:
+          $ref: '#/components/headers/Deprecation'
       content:
         application/problem+json:
           schema:
@@ -799,6 +816,9 @@ components:
             instance: /associates/assoc-1/shift-starts
     NotFound:
       description: The referenced associate has no started shift (resource-not-found).
+      headers:
+        Deprecation:
+          $ref: '#/components/headers/Deprecation'
       content:
         application/problem+json:
           schema:
@@ -835,6 +855,9 @@ components:
             instance: /shift-plans
     InternalError:
       description: Unclassified failure (e.g. a persistence or event-publish error) — internal-error.
+      headers:
+        Deprecation:
+          $ref: '#/components/headers/Deprecation'
       content:
         application/problem+json:
           schema:
@@ -902,7 +925,10 @@ components:
         certifications:
           type: array
           nullable: true
-          description: Initial certifications the associate holds at shift start. May be empty or null (both mean "none yet" — null is treated exactly like omitting the field) — certifications can be added later via POST /associates/{id}/certifications. Each entry must be non-empty.
+          deprecated: true
+          description: |-
+            DEPRECATED (ADR 0047): qualifications are owned by workforce-scheduling, which publishes them as QualificationGranted events this context copies; during the strangler window AssignLabor accepts the union of that copy and this list, and this field keeps working unchanged.
+            Initial certifications the associate holds at shift start. May be empty or null (both mean "none yet" — null is treated exactly like omitting the field) — certifications can be added later via POST /associates/{id}/certifications. Each entry must be non-empty.
           items:
             type: string
             minLength: 1
