@@ -4,10 +4,10 @@
 # multi-stage (node build -> nginx-unprivileged runtime, uid 101, port 8080),
 # digest-pinned bases, static output served read-only.
 #
-# The build regenerates the catalog inside the image: `npm run build` runs the
-# generator pipeline (prepare-specs -> asyncapi/openapi generators -> Astro SSG)
-# from the committed specs/ + domains/, so the image never depends on build
-# artifacts from the CI runner. license.jwt is NEVER in the image (git-ignored,
+# The build renders the committed catalog: `npm run build` runs prepare-specs and
+# the Astro SSG over the committed domains/ + specs/. It does NOT run the
+# asyncapi/openapi generators, so generated pages must be committed first. The
+# image never depends on build artifacts from the CI runner. license.jwt is NEVER in the image (git-ignored,
 # docker-ignored); the catalog builds fine without it.
 
 # --- build stage ---

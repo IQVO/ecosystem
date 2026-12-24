@@ -12,8 +12,13 @@ domains/wes/   WES  - exception-management, fulfillment-execution, labor-perform
                       task-interleaving, warehouse-planning, wes-work-planning, workforce-management
 domains/wcs/   WCS  - asrs-control, amr-fleet-control, material-flow-control (their CloudEvents segment
                       stays `wes`: each context sets `ceSegment`, the domain is not the wire label)
-domains/operator-experience/   HAND-WRITTEN: warehouse-ops-agent, warehouse-console (REST/MCP readers, no events)
-channels/      one page per Kafka topic (warehouse.<ctx>.events | .analytics)
+domains/retail-network/   Retail Network - customer-ordering, customer-returns, delivery-promise, last-mile-delivery,
+                      linehaul-transportation, node-performance, node-topology, offer-availability, order-sourcing,
+                      seller-inbound, shipping-and-tracking, vendor-connectivity
+domains/storefront/   Digital Storefront - checkout, customer-payments, pricing, product-content,
+                      product-discovery, shopping-cart
+domains/operator-experience/   HAND-WRITTEN: warehouse-ops-agent, warehouse-console (REST/MCP callers, no events)
+channels/      one page per Kafka topic (warehouse.<ctx>.* and retailnetwork.<ctx>.*, .events | .analytics)
 users/         owners
 ```
 
@@ -63,6 +68,12 @@ longer declares turns the pointer into a catalog-only drift (remove it), a call 
 bundle-only one (add it). Retired operations and events leave the same way: drop the pointer, then the page
 that no pointer names. MCP tools and A2A calls are not catalog messages.
 
+## End-to-end stories
+
+This catalog describes contexts and messages one at a time. The business stories that cross them (an order, a truck
+visit, a return) live in [IQVO Assets Control](https://iqvo.cloud/assets-control/journeys), which reads this catalog,
+and are listed in warehouse-docs under *Ecosystem Journeys*. None are authored here.
+
 ## Adding a context
 
 1. Add it to `catalog.contexts.mjs` (subdomain + the Kafka topics it **publishes**).
@@ -71,7 +82,7 @@ that no pointer names. MCP tools and A2A calls are not catalog messages.
 ## Packaging & release
 
 - `license.jwt` is injected at image build time as a BuildKit secret (`eventcatalog_license`), sourced in CI from the `EVENTCATALOG_LICENSE_JWT` repo secret (`gh secret set EVENTCATALOG_LICENSE_JWT -R IQVO/ecosystem < license.jwt`). It is never committed and never in an image layer.
-- `Dockerfile`: multi-stage, digest-pinned (`node:22-bookworm-slim` build → `nginxinc/nginx-unprivileged:1.31-alpine` runtime, uid 101, port 8080). The image regenerates the catalog at build time from the committed `specs/`; `license.jwt` is never in the image.
+- `Dockerfile`: multi-stage, digest-pinned (`node:22-bookworm-slim` build → `nginxinc/nginx-unprivileged:1.31-alpine` runtime, uid 101, port 8080). The image builds the committed `domains/` pages and does not run the generators, so a spec change shows only after `npm run generate` is run and its pages are committed; `license.jwt` is never in the image.
 - `charts/ecosystem`: Helm chart (ClusterIP 80 → 8080, read-only rootfs, `/healthz` probes), same shape as `warehouse-console`.
 - CI (`.github/workflows/ci.yml`): lint + build + `helm lint` on every PR/push; `docker-publish` (GHCR, cosign-signed, SPDX SBOM) on `main` and `v*` tags.
 - Release: PR into `develop`, then PR `develop`→`main`, tag `vX.Y.Z` on `main`, GitHub Release. The chart's `appVersion` must equal the release tag without the `v`.
