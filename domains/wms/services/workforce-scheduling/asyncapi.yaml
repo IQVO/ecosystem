@@ -25,6 +25,10 @@ info:
       description: >-
         Events raised by the coverage read model, the labour a plan requires
         against the published roster.
+    - name: adherence
+      description: >-
+        Events raised by the adherence read model, whether the associates of a
+        published roster came to work as scheduled.
   description: >-
     Event catalog for the **workforce-scheduling** bounded context (WMS
     subdomain): the dated shift calendar of every site, the qualifications of
@@ -124,9 +128,9 @@ info:
     kept in a local copy, applied only when its `version` is higher than the one
     held, and feeds the coverage when it names a `scheduled_shift_id`. Every
     other type on that topic is ignored; an unusable message goes to
-    `warehouse.warehouse-planning.events.dlq`. ADR 0003 still plans the two
-    attendance events and the process-path catalogue; each is added here when
-    its consumer ships.
+    `warehouse.warehouse-planning.events.dlq`. The attendance facts of
+    workforce-management are consumed too, see below; ADR 0003 still plans the
+    process-path catalogue, added here when its consumer ships.
 
 
     **Envelope (mandatory).** CloudEvents 1.0, structured content mode, Kafka
@@ -215,6 +219,48 @@ info:
     **`gap_heads` 0 is an event, not silence**: it says the gap closed, and a
     pair that never had an event has no gap to infer. (4) The gap is a flag for
     the planner, never a decision: nothing is assigned or removed because of it.
+
+    **Published, adherence.** The adherence read model keeps one row per
+    assignment of a PUBLISHED schedule and judges it: on time, late, no show,
+    early leave (or cancelled, when the associate is taken off the shift) from
+    the attendance facts below and from the passing of time, and raises ONE
+    event on the same topic, `ScheduleAdherenceMissed`, when a row ENTERS `late`
+    or `no_show`. It is never raised twice for one status of one row; a
+    `no_show` followed by a late start is judged `late` and raised once more, at
+    a higher `version`. `outcome` is `late` or `no_show`; `minutes_late` is the
+    whole minutes between the scheduled start and the first start seen (0 for a
+    no show); `scheduled_start` is the start of the shift window (UTC). Kafka
+    key and CloudEvents subject: `<site>/<scheduled_shift_id>/<associate_id>` (a
+    site or an associate id may hold a slash: read the `data`, never split the
+    key); `version` is the version of the adherence row, which moves by one on
+    every change of what the row says (not only when an event is raised), so the
+    versions of the events of one key increase and are not consecutive (ADR
+    0016). The associate is an opaque id; the event carries no name, wage, cost
+    or score, and adherence is a report and an alert for the planner, never an
+    input of the schedule rules, the generator or any assignment decision.
+
+
+    **What a consumer of the adherence event must do.** The same delivery rules
+    hold. (1) **Dedupe by the CloudEvents `id`.** (2) **Keep the highest
+    `version` per (`scheduled_shift_id`, `associate_id`)**: apply an event only
+    when its `version` is higher than the one held for that key, never when it
+    is equal or lower. (3) **Ignore unknown `type` values** on the topic. (4)
+    **A breaking change is a new `.v2` type**, never a mutation of this one.
+
+
+    **Consumed, attendance.** `AssociateShiftStarted` and `AssociateShiftEnded`
+    of workforce-management (topic `warehouse.workforce.events`, types
+    `com.warehouse.wes.workforce-management.associate.AssociateShiftStarted` and
+    `...AssociateShiftEnded`, dataschemas
+    `urn:warehouse:workforce-management:events:AssociateShiftStarted:v1` and
+    `...AssociateShiftEnded:v1`), copied from the producer's own contract and
+    pinned byte for byte (ADR 0016). Key and subject are the associate id;
+    `data` is `associate_id` and, when the producer knows it, `site_code`
+    (omitted when unknown: such a fact is stored and counted, never matched to a
+    site and never read as all sites). The consumer is off unless
+    `ATTENDANCE_CONSUMER_GROUP` is set. Every other type on that topic
+    (`ShiftPlanCommitted`) is deliberately ignored; an unusable message goes to
+    `warehouse.workforce.events.dlq`. No call is made to workforce-management.
 servers:
   production:
     host: '{brokers}'
@@ -2209,6 +2255,234 @@ channels:
                 version: 3
                 occurred_at: '2026-12-21T13:00:00Z'
         x-parser-unique-object-id: workforce-scheduling-CoverageGapDetected
+      workforce-scheduling-ScheduleAdherenceMissed:
+        x-no-consumer-reason: >-
+          pending: warehouse-console is the intended reader (ADR 0016): it
+          declares this type in its own asyncapi when its consumer lands, and
+          this reason is deleted then
+        name: ScheduleAdherenceMissed
+        title: ScheduleAdherenceMissed
+        summary: >-
+          An associate of a published roster came late or did not come to a
+          shift.
+        description: >-
+          CloudEvents 1.0 structured event of type
+          `com.warehouse.wms.workforce-scheduling.adherence.ScheduleAdherenceMissed`.
+          Raised when the adherence row of an assignment enters `late` or
+          `no_show`, never twice for one status of one row (a no show that a
+          late start turns into late is raised again, at a higher `version`: the
+          first is true when raised and the second corrects it). A miss that is
+          found more than 24 hours after the scheduled start is judged and not
+          raised (a backlog after an outage must not burst into alerts). It is
+          raised only by a deployment that collects the attendance facts. Dedupe
+          on the CloudEvents `id`; keep the highest `version` per
+          (`scheduled_shift_id`, `associate_id`). A report and an alert for the
+          planner, never an input of a scheduling decision.
+        contentType: application/cloudevents+json
+        headers:
+          type: object
+          description: >-
+            The Kafka headers every message carries. `content-type` marks the
+            structured CloudEvents mode; `traceparent` and `tracestate` are the
+            W3C trace context of the request that raised the event, captured
+            when the event was written (not when the relay sent it).
+          required:
+            - content-type
+          properties:
+            content-type:
+              type: string
+              const: application/cloudevents+json; charset=UTF-8
+              x-parser-schema-id: <anonymous-schema-1>
+            traceparent:
+              type: string
+              description: >-
+                W3C trace context `traceparent` of the request that raised the
+                event; absent when the request carried no trace.
+              x-parser-schema-id: <anonymous-schema-2>
+            tracestate:
+              type: string
+              description: >-
+                W3C `tracestate` of that request; present only when the request
+                carried one.
+              x-parser-schema-id: <anonymous-schema-3>
+          x-parser-schema-id: EventHeaders
+        payload:
+          type: object
+          description: The CloudEvents 1.0 envelope of ScheduleAdherenceMissed.
+          required:
+            - specversion
+            - id
+            - source
+            - type
+            - subject
+            - time
+            - datacontenttype
+            - dataschema
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-152>
+            id:
+              type: string
+              minLength: 1
+              description: >-
+                CloudEvents id (UUID version 4), minted once for the occurrence
+                and stored with the outbox row: a relay retry republishes the
+                same id. Consumers dedupe on it.
+              x-parser-schema-id: <anonymous-schema-153>
+            source:
+              type: string
+              const: /warehouse/workforce-scheduling
+              x-parser-schema-id: <anonymous-schema-154>
+            type:
+              type: string
+              const: >-
+                com.warehouse.wms.workforce-scheduling.adherence.ScheduleAdherenceMissed
+              x-parser-schema-id: <anonymous-schema-155>
+            subject:
+              type: string
+              minLength: 1
+              description: >-
+                The adherence key, site/scheduled_shift_id/associate_id; also
+                the Kafka message key.
+              x-parser-schema-id: <anonymous-schema-156>
+            time:
+              type: string
+              format: date-time
+              description: When the domain event occurred (UTC).
+              x-parser-schema-id: <anonymous-schema-157>
+            datacontenttype:
+              type: string
+              const: application/json
+              x-parser-schema-id: <anonymous-schema-158>
+            dataschema:
+              type: string
+              const: >-
+                urn:warehouse:workforce-scheduling:events:ScheduleAdherenceMissed:v1
+              x-parser-schema-id: <anonymous-schema-159>
+            data:
+              type: object
+              description: >-
+                An assignment of a published roster whose associate came late or
+                did not come. Keep the highest `version` per
+                (`scheduled_shift_id`, `associate_id`). The associate is an
+                opaque id: no name, wage, cost or score.
+              required:
+                - site
+                - scheduled_shift_id
+                - associate_id
+                - outcome
+                - scheduled_start
+                - minutes_late
+                - version
+                - occurred_at
+              properties:
+                site:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                  description: The site code (1 to 64 bytes) of the schedule.
+                  x-parser-schema-id: <anonymous-schema-160>
+                scheduled_shift_id:
+                  type: string
+                  pattern: >-
+                    ^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$
+                  description: The scheduled shift (a canonical lower-case version 7 UUID).
+                  x-parser-schema-id: <anonymous-schema-161>
+                associate_id:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                  description: The associate, an opaque id.
+                  x-parser-schema-id: <anonymous-schema-162>
+                outcome:
+                  type: string
+                  enum:
+                    - late
+                    - no_show
+                  description: What the row entered.
+                  x-parser-schema-id: <anonymous-schema-163>
+                scheduled_start:
+                  type: string
+                  format: date-time
+                  description: The start of the shift window (UTC).
+                  x-parser-schema-id: <anonymous-schema-164>
+                minutes_late:
+                  type: integer
+                  minimum: 0
+                  description: >-
+                    Whole minutes between the scheduled start and the first
+                    start seen; 0 for a no show.
+                  x-parser-schema-id: <anonymous-schema-165>
+                version:
+                  type: integer
+                  minimum: 1
+                  description: >-
+                    The version of the adherence row; it moves by one on every
+                    change of what the row says.
+                  x-parser-schema-id: <anonymous-schema-166>
+                occurred_at:
+                  type: string
+                  format: date-time
+                  description: When the row was judged (UTC).
+                  x-parser-schema-id: <anonymous-schema-167>
+              x-parser-schema-id: ScheduleAdherenceMissedData
+          x-parser-schema-id: ScheduleAdherenceMissedEvent
+        bindings:
+          kafka:
+            key:
+              type: string
+              description: >-
+                The adherence key, site/scheduled_shift_id/associate_id (the
+                CloudEvents subject): the changes of one assignment stay in
+                order on one partition. A site or an associate id may hold a
+                slash: read the fields of `data`, never split the key.
+        examples:
+          - name: no-show
+            payload:
+              specversion: '1.0'
+              id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e12
+              source: /warehouse/workforce-scheduling
+              type: >-
+                com.warehouse.wms.workforce-scheduling.adherence.ScheduleAdherenceMissed
+              subject: WH1/0194f3c2-7b1a-7c3e-8a5d-1234567890ab/A-1001
+              datacontenttype: application/json
+              dataschema: >-
+                urn:warehouse:workforce-scheduling:events:ScheduleAdherenceMissed:v1
+              time: '2026-12-21T09:00:00Z'
+              data:
+                site: WH1
+                scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-1234567890ab
+                associate_id: A-1001
+                outcome: no_show
+                scheduled_start: '2026-12-21T08:00:00Z'
+                minutes_late: 0
+                version: 2
+                occurred_at: '2026-12-21T09:00:00Z'
+          - name: late
+            payload:
+              specversion: '1.0'
+              id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e11
+              source: /warehouse/workforce-scheduling
+              type: >-
+                com.warehouse.wms.workforce-scheduling.adherence.ScheduleAdherenceMissed
+              subject: WH1/0194f3c2-7b1a-7c3e-8a5d-1234567890ab/A-1001
+              datacontenttype: application/json
+              dataschema: >-
+                urn:warehouse:workforce-scheduling:events:ScheduleAdherenceMissed:v1
+              time: '2026-12-21T09:35:00Z'
+              data:
+                site: WH1
+                scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-1234567890ab
+                associate_id: A-1001
+                outcome: late
+                scheduled_start: '2026-12-21T08:00:00Z'
+                minutes_late: 90
+                version: 3
+                occurred_at: '2026-12-21T09:35:00Z'
+        x-parser-unique-object-id: workforce-scheduling-ScheduleAdherenceMissed
     x-eventcatalog-channel-version: 1.0.0
     x-parser-unique-object-id: workforceSchedulingEvents
   warehousePlanningEvents:
@@ -2275,34 +2549,34 @@ channels:
             specversion:
               type: string
               const: '1.0'
-              x-parser-schema-id: <anonymous-schema-152>
+              x-parser-schema-id: <anonymous-schema-168>
             id:
               type: string
               minLength: 1
               description: >-
                 The CloudEvents id; the consumer claims it, so a redelivery is a
                 no-op.
-              x-parser-schema-id: <anonymous-schema-153>
+              x-parser-schema-id: <anonymous-schema-169>
             source:
               type: string
               const: /warehouse/warehouse-planning
-              x-parser-schema-id: <anonymous-schema-154>
+              x-parser-schema-id: <anonymous-schema-170>
             type:
               type: string
               const: >-
                 com.warehouse.wes.warehouse-planning.labourplan.LabourPlanCommitted
-              x-parser-schema-id: <anonymous-schema-155>
+              x-parser-schema-id: <anonymous-schema-171>
             subject:
               type: string
               minLength: 1
               description: >-
                 site_id/shift_id/path_id; also the Kafka message key. A message
                 whose subject or key is anything else is dead-lettered.
-              x-parser-schema-id: <anonymous-schema-156>
+              x-parser-schema-id: <anonymous-schema-172>
             dataschema:
               type: string
               const: urn:warehouse:warehouse-planning:events:LabourPlanCommitted:v1
-              x-parser-schema-id: <anonymous-schema-157>
+              x-parser-schema-id: <anonymous-schema-173>
             data:
               type: object
               description: >-
@@ -2321,33 +2595,33 @@ channels:
               properties:
                 site_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-158>
+                  x-parser-schema-id: <anonymous-schema-174>
                 shift_id:
                   type: string
                   description: The planner's own shift key (not a scheduled_shift_id).
-                  x-parser-schema-id: <anonymous-schema-159>
+                  x-parser-schema-id: <anonymous-schema-175>
                 path_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-160>
+                  x-parser-schema-id: <anonymous-schema-176>
                 planned_heads:
                   type: integer
                   minimum: 0
                   description: >-
                     The heads the path needs for the shift. A value beyond
                     2147483647 is dead-lettered.
-                  x-parser-schema-id: <anonymous-schema-161>
+                  x-parser-schema-id: <anonymous-schema-177>
                 rate_units_per_hour:
                   type: number
                   exclusiveMinimum: 0
-                  x-parser-schema-id: <anonymous-schema-162>
+                  x-parser-schema-id: <anonymous-schema-178>
                 hours:
                   type: number
                   exclusiveMinimum: 0
-                  x-parser-schema-id: <anonymous-schema-163>
+                  x-parser-schema-id: <anonymous-schema-179>
                 installed_stations:
                   type: integer
                   minimum: 0
-                  x-parser-schema-id: <anonymous-schema-164>
+                  x-parser-schema-id: <anonymous-schema-180>
                 shift_start:
                   type: string
                   format: date-time
@@ -2355,26 +2629,26 @@ channels:
                     Optional; omitted when the plan has none. The zero instant
                     (0001-01-01T00:00:00Z) is refused as malformed, it stands
                     for no start here.
-                  x-parser-schema-id: <anonymous-schema-165>
+                  x-parser-schema-id: <anonymous-schema-181>
                 heads_source:
                   type: string
                   enum:
                     - request
                     - forecast
-                  x-parser-schema-id: <anonymous-schema-166>
+                  x-parser-schema-id: <anonymous-schema-182>
                 scheduled_shift_id:
                   type: string
                   minLength: 1
                   description: >-
                     Optional; omitted when the plan names none. A canonical
                     lower-case UUID version 7; anything else is dead-lettered.
-                  x-parser-schema-id: <anonymous-schema-167>
+                  x-parser-schema-id: <anonymous-schema-183>
                 version:
                   type: integer
                   format: int64
                   minimum: 1
                   description: Applied only when higher than the version held for the key.
-                  x-parser-schema-id: <anonymous-schema-168>
+                  x-parser-schema-id: <anonymous-schema-184>
               x-parser-schema-id: LabourPlanCommittedData
           x-parser-schema-id: LabourPlanCommittedEvent
         bindings:
@@ -2387,7 +2661,665 @@ channels:
         x-parser-unique-object-id: warehouse-planning-LabourPlanCommitted
     x-eventcatalog-channel-version: 0.9.0
     x-parser-unique-object-id: warehousePlanningEvents
+  workforceEvents:
+    address: warehouse.workforce.events
+    title: workforce-management integration topic (consumed)
+    description: |
+      The single outbound topic for this bounded context, matching the
+      `Topic` constant in `internal/adapters/outbound/kafka/publisher.go`
+      (`warehouse.workforce.events`). Messages are CloudEvents 1.0
+      structured-mode JSON with the `content-type:
+      application/cloudevents+json; charset=UTF-8` Kafka header. Consumers
+      must dispatch on the full `type`, ignore unknown `type` values, and
+      dedupe on `id`.
+    messages:
+      workforce-management-AssociateShiftStarted:
+        name: AssociateShiftStarted
+        title: Associate shift started (from workforce-management, consumed)
+        summary: >-
+          An associate's roster entry opened on the floor, at a site when the
+          producer knows it.
+        description: >-
+          CONSUMED, not produced (ADR 0016). Copied from the producer's own
+          contract, which this repo pins byte for byte
+          (`internal/adapters/inbound/kafka/testdata/workforce-management.asyncapi.yaml`,
+          registered in `contracts/pinned.json`): CloudEvents type
+          `com.warehouse.wes.workforce-management.associate.AssociateShiftStarted`,
+          `source` `/warehouse/workforce-management`, `subject` and Kafka key
+          the associate id, dataschema
+          `urn:warehouse:workforce-management:events:AssociateShiftStarted:v1`.
+          `time` is when the roster entry was created and is the instant the
+          adherence judges. `site_code` is optional and OMITTED (never null,
+          never empty) when the producer does not know the site: absence means
+          unknown, never all sites. A change here is a change of what the
+          producer promises: it follows the pin, never the other way round.
+        contentType: application/cloudevents+json
+        tags:
+          - name: consumed
+          - name: workforce-management
+        payload:
+          type: object
+          description: >-
+            The CloudEvents 1.0 envelope of workforce-management's
+            AssociateShiftStarted (integration form), as this service reads it.
+          required:
+            - specversion
+            - id
+            - source
+            - type
+            - subject
+            - time
+            - dataschema
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-185>
+            id:
+              type: string
+              minLength: 1
+              description: >-
+                The CloudEvents id; the consumer claims it, so a redelivery is a
+                no-op.
+              x-parser-schema-id: <anonymous-schema-186>
+            source:
+              type: string
+              const: /warehouse/workforce-management
+              x-parser-schema-id: <anonymous-schema-187>
+            type:
+              type: string
+              const: >-
+                com.warehouse.wes.workforce-management.associate.AssociateShiftStarted
+              x-parser-schema-id: <anonymous-schema-188>
+            subject:
+              type: string
+              minLength: 1
+              description: >-
+                The associate id; also the Kafka message key. A message whose
+                subject or key is anything else is dead-lettered.
+              x-parser-schema-id: <anonymous-schema-189>
+            time:
+              type: string
+              format: date-time
+              description: >-
+                When the roster entry was created; the instant the adherence
+                judges. A time up to an hour ahead of the clock of this service
+                is applied as of that clock (a skew between two clocks); a time
+                further ahead is dead-lettered.
+              x-parser-schema-id: <anonymous-schema-190>
+            dataschema:
+              type: string
+              const: >-
+                urn:warehouse:workforce-management:events:AssociateShiftStarted:v1
+              x-parser-schema-id: <anonymous-schema-191>
+            data:
+              type: object
+              description: The fields of the fact this service reads.
+              required:
+                - associate_id
+              properties:
+                associate_id:
+                  type: string
+                  description: >-
+                    The associate (1 to 64 bytes of text without a control
+                    character or U+FFFD); must equal the subject.
+                  x-parser-schema-id: <anonymous-schema-192>
+                site_code:
+                  type: string
+                  description: >-
+                    The canonical site the associate works at. OMITTED when
+                    unknown; a value that is present is a valid site code (1 to
+                    64 bytes, never empty, never padded).
+                  x-parser-schema-id: <anonymous-schema-193>
+              x-parser-schema-id: AssociateShiftStartedData
+          x-parser-schema-id: AssociateShiftStartedEvent
+        bindings:
+          kafka:
+            key:
+              type: string
+              description: >-
+                The associate id (the CloudEvents subject). A message whose
+                subject or key differs from the associate id of its data is
+                dead-lettered.
+        x-parser-unique-object-id: workforce-management-AssociateShiftStarted
+      workforce-management-AssociateShiftEnded:
+        name: AssociateShiftEnded
+        title: Associate shift ended (from workforce-management, consumed)
+        summary: >-
+          An associate's roster entry closed on the floor, at a site when the
+          producer knows it.
+        description: >-
+          CONSUMED, not produced (ADR 0016). Copied from the producer's own
+          contract, pinned byte for byte like AssociateShiftStarted: type
+          `com.warehouse.wes.workforce-management.associate.AssociateShiftEnded`,
+          dataschema
+          `urn:warehouse:workforce-management:events:AssociateShiftEnded:v1`,
+          same key, subject and `site_code` rules. An end is paired with the
+          start right before it for the same associate and site; an end with no
+          such start is kept and belongs to no assignment.
+        contentType: application/cloudevents+json
+        tags:
+          - name: consumed
+          - name: workforce-management
+        payload:
+          type: object
+          description: >-
+            The CloudEvents 1.0 envelope of workforce-management's
+            AssociateShiftEnded (integration form), as this service reads it.
+          required:
+            - specversion
+            - id
+            - source
+            - type
+            - subject
+            - time
+            - dataschema
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-194>
+            id:
+              type: string
+              minLength: 1
+              description: >-
+                The CloudEvents id; the consumer claims it, so a redelivery is a
+                no-op.
+              x-parser-schema-id: <anonymous-schema-195>
+            source:
+              type: string
+              const: /warehouse/workforce-management
+              x-parser-schema-id: <anonymous-schema-196>
+            type:
+              type: string
+              const: >-
+                com.warehouse.wes.workforce-management.associate.AssociateShiftEnded
+              x-parser-schema-id: <anonymous-schema-197>
+            subject:
+              type: string
+              minLength: 1
+              description: The associate id; also the Kafka message key.
+              x-parser-schema-id: <anonymous-schema-198>
+            time:
+              type: string
+              format: date-time
+              description: >-
+                When the roster entry was closed; the instant the adherence
+                judges.
+              x-parser-schema-id: <anonymous-schema-199>
+            dataschema:
+              type: string
+              const: urn:warehouse:workforce-management:events:AssociateShiftEnded:v1
+              x-parser-schema-id: <anonymous-schema-200>
+            data:
+              type: object
+              description: The fields of the fact this service reads.
+              required:
+                - associate_id
+              properties:
+                associate_id:
+                  type: string
+                  description: The associate; must equal the subject.
+                  x-parser-schema-id: <anonymous-schema-201>
+                site_code:
+                  type: string
+                  description: >-
+                    The canonical site the associate works at. OMITTED when
+                    unknown.
+                  x-parser-schema-id: <anonymous-schema-202>
+              x-parser-schema-id: AssociateShiftEndedData
+          x-parser-schema-id: AssociateShiftEndedEvent
+        bindings:
+          kafka:
+            key:
+              type: string
+              description: The associate id (the CloudEvents subject).
+        x-parser-unique-object-id: workforce-management-AssociateShiftEnded
+    x-eventcatalog-channel-version: 1.0.0
+    x-parser-unique-object-id: workforceEvents
 operations:
+  receiveAttendance:
+    action: receive
+    title: Receive the attendance facts of workforce-management
+    summary: >-
+      Keep a local copy of when each associate started and ended the shift on
+      the floor, and judge it against the published roster.
+    description: >-
+      CONSUMED from workforce-management (ADR 0003, ADR 0016). Each fact is
+      stored once, in the unit of work that claims the CloudEvents `id`, and the
+      adherence rows it can move are judged again from the stored facts in that
+      same unit, so a redelivery, a start delivered twice under two ids and an
+      end delivered before its start all converge. A fact without `site_code` is
+      kept and counted, and feeds no row.
+    tags:
+      - name: consumed
+      - name: adherence
+    channel:
+      address: warehouse.workforce.events
+      title: workforce-management integration topic (consumed)
+      description: |
+        The single outbound topic for this bounded context, matching the
+        `Topic` constant in `internal/adapters/outbound/kafka/publisher.go`
+        (`warehouse.workforce.events`). Messages are CloudEvents 1.0
+        structured-mode JSON with the `content-type:
+        application/cloudevents+json; charset=UTF-8` Kafka header. Consumers
+        must dispatch on the full `type`, ignore unknown `type` values, and
+        dedupe on `id`.
+      messages:
+        workforce-management-AssociateShiftStarted:
+          name: AssociateShiftStarted
+          title: Associate shift started (from workforce-management, consumed)
+          summary: >-
+            An associate's roster entry opened on the floor, at a site when the
+            producer knows it.
+          description: >-
+            CONSUMED, not produced (ADR 0016). Copied from the producer's own
+            contract, which this repo pins byte for byte
+            (`internal/adapters/inbound/kafka/testdata/workforce-management.asyncapi.yaml`,
+            registered in `contracts/pinned.json`): CloudEvents type
+            `com.warehouse.wes.workforce-management.associate.AssociateShiftStarted`,
+            `source` `/warehouse/workforce-management`, `subject` and Kafka key
+            the associate id, dataschema
+            `urn:warehouse:workforce-management:events:AssociateShiftStarted:v1`.
+            `time` is when the roster entry was created and is the instant the
+            adherence judges. `site_code` is optional and OMITTED (never null,
+            never empty) when the producer does not know the site: absence means
+            unknown, never all sites. A change here is a change of what the
+            producer promises: it follows the pin, never the other way round.
+          contentType: application/cloudevents+json
+          tags:
+            - name: consumed
+            - name: workforce-management
+          payload:
+            type: object
+            description: >-
+              The CloudEvents 1.0 envelope of workforce-management's
+              AssociateShiftStarted (integration form), as this service reads
+              it.
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-185>
+              id:
+                type: string
+                minLength: 1
+                description: >-
+                  The CloudEvents id; the consumer claims it, so a redelivery is
+                  a no-op.
+                x-parser-schema-id: <anonymous-schema-186>
+              source:
+                type: string
+                const: /warehouse/workforce-management
+                x-parser-schema-id: <anonymous-schema-187>
+              type:
+                type: string
+                const: >-
+                  com.warehouse.wes.workforce-management.associate.AssociateShiftStarted
+                x-parser-schema-id: <anonymous-schema-188>
+              subject:
+                type: string
+                minLength: 1
+                description: >-
+                  The associate id; also the Kafka message key. A message whose
+                  subject or key is anything else is dead-lettered.
+                x-parser-schema-id: <anonymous-schema-189>
+              time:
+                type: string
+                format: date-time
+                description: >-
+                  When the roster entry was created; the instant the adherence
+                  judges. A time up to an hour ahead of the clock of this
+                  service is applied as of that clock (a skew between two
+                  clocks); a time further ahead is dead-lettered.
+                x-parser-schema-id: <anonymous-schema-190>
+              dataschema:
+                type: string
+                const: >-
+                  urn:warehouse:workforce-management:events:AssociateShiftStarted:v1
+                x-parser-schema-id: <anonymous-schema-191>
+              data:
+                type: object
+                description: The fields of the fact this service reads.
+                required:
+                  - associate_id
+                properties:
+                  associate_id:
+                    type: string
+                    description: >-
+                      The associate (1 to 64 bytes of text without a control
+                      character or U+FFFD); must equal the subject.
+                    x-parser-schema-id: <anonymous-schema-192>
+                  site_code:
+                    type: string
+                    description: >-
+                      The canonical site the associate works at. OMITTED when
+                      unknown; a value that is present is a valid site code (1
+                      to 64 bytes, never empty, never padded).
+                    x-parser-schema-id: <anonymous-schema-193>
+                x-parser-schema-id: AssociateShiftStartedData
+            x-parser-schema-id: AssociateShiftStartedEvent
+          bindings:
+            kafka:
+              key:
+                type: string
+                description: >-
+                  The associate id (the CloudEvents subject). A message whose
+                  subject or key differs from the associate id of its data is
+                  dead-lettered.
+          x-parser-unique-object-id: workforce-management-AssociateShiftStarted
+        workforce-management-AssociateShiftEnded:
+          name: AssociateShiftEnded
+          title: Associate shift ended (from workforce-management, consumed)
+          summary: >-
+            An associate's roster entry closed on the floor, at a site when the
+            producer knows it.
+          description: >-
+            CONSUMED, not produced (ADR 0016). Copied from the producer's own
+            contract, pinned byte for byte like AssociateShiftStarted: type
+            `com.warehouse.wes.workforce-management.associate.AssociateShiftEnded`,
+            dataschema
+            `urn:warehouse:workforce-management:events:AssociateShiftEnded:v1`,
+            same key, subject and `site_code` rules. An end is paired with the
+            start right before it for the same associate and site; an end with
+            no such start is kept and belongs to no assignment.
+          contentType: application/cloudevents+json
+          tags:
+            - name: consumed
+            - name: workforce-management
+          payload:
+            type: object
+            description: >-
+              The CloudEvents 1.0 envelope of workforce-management's
+              AssociateShiftEnded (integration form), as this service reads it.
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-194>
+              id:
+                type: string
+                minLength: 1
+                description: >-
+                  The CloudEvents id; the consumer claims it, so a redelivery is
+                  a no-op.
+                x-parser-schema-id: <anonymous-schema-195>
+              source:
+                type: string
+                const: /warehouse/workforce-management
+                x-parser-schema-id: <anonymous-schema-196>
+              type:
+                type: string
+                const: >-
+                  com.warehouse.wes.workforce-management.associate.AssociateShiftEnded
+                x-parser-schema-id: <anonymous-schema-197>
+              subject:
+                type: string
+                minLength: 1
+                description: The associate id; also the Kafka message key.
+                x-parser-schema-id: <anonymous-schema-198>
+              time:
+                type: string
+                format: date-time
+                description: >-
+                  When the roster entry was closed; the instant the adherence
+                  judges.
+                x-parser-schema-id: <anonymous-schema-199>
+              dataschema:
+                type: string
+                const: >-
+                  urn:warehouse:workforce-management:events:AssociateShiftEnded:v1
+                x-parser-schema-id: <anonymous-schema-200>
+              data:
+                type: object
+                description: The fields of the fact this service reads.
+                required:
+                  - associate_id
+                properties:
+                  associate_id:
+                    type: string
+                    description: The associate; must equal the subject.
+                    x-parser-schema-id: <anonymous-schema-201>
+                  site_code:
+                    type: string
+                    description: >-
+                      The canonical site the associate works at. OMITTED when
+                      unknown.
+                    x-parser-schema-id: <anonymous-schema-202>
+                x-parser-schema-id: AssociateShiftEndedData
+            x-parser-schema-id: AssociateShiftEndedEvent
+          bindings:
+            kafka:
+              key:
+                type: string
+                description: The associate id (the CloudEvents subject).
+          x-parser-unique-object-id: workforce-management-AssociateShiftEnded
+      x-eventcatalog-channel-version: 1.0.0
+      x-parser-unique-object-id: workforceEvents
+    messages:
+      - name: AssociateShiftStarted
+        title: Associate shift started (from workforce-management, consumed)
+        summary: >-
+          An associate's roster entry opened on the floor, at a site when the
+          producer knows it.
+        description: >-
+          CONSUMED, not produced (ADR 0016). Copied from the producer's own
+          contract, which this repo pins byte for byte
+          (`internal/adapters/inbound/kafka/testdata/workforce-management.asyncapi.yaml`,
+          registered in `contracts/pinned.json`): CloudEvents type
+          `com.warehouse.wes.workforce-management.associate.AssociateShiftStarted`,
+          `source` `/warehouse/workforce-management`, `subject` and Kafka key
+          the associate id, dataschema
+          `urn:warehouse:workforce-management:events:AssociateShiftStarted:v1`.
+          `time` is when the roster entry was created and is the instant the
+          adherence judges. `site_code` is optional and OMITTED (never null,
+          never empty) when the producer does not know the site: absence means
+          unknown, never all sites. A change here is a change of what the
+          producer promises: it follows the pin, never the other way round.
+        contentType: application/cloudevents+json
+        tags:
+          - name: consumed
+          - name: workforce-management
+        payload:
+          type: object
+          description: >-
+            The CloudEvents 1.0 envelope of workforce-management's
+            AssociateShiftStarted (integration form), as this service reads it.
+          required:
+            - specversion
+            - id
+            - source
+            - type
+            - subject
+            - time
+            - dataschema
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-185>
+            id:
+              type: string
+              minLength: 1
+              description: >-
+                The CloudEvents id; the consumer claims it, so a redelivery is a
+                no-op.
+              x-parser-schema-id: <anonymous-schema-186>
+            source:
+              type: string
+              const: /warehouse/workforce-management
+              x-parser-schema-id: <anonymous-schema-187>
+            type:
+              type: string
+              const: >-
+                com.warehouse.wes.workforce-management.associate.AssociateShiftStarted
+              x-parser-schema-id: <anonymous-schema-188>
+            subject:
+              type: string
+              minLength: 1
+              description: >-
+                The associate id; also the Kafka message key. A message whose
+                subject or key is anything else is dead-lettered.
+              x-parser-schema-id: <anonymous-schema-189>
+            time:
+              type: string
+              format: date-time
+              description: >-
+                When the roster entry was created; the instant the adherence
+                judges. A time up to an hour ahead of the clock of this service
+                is applied as of that clock (a skew between two clocks); a time
+                further ahead is dead-lettered.
+              x-parser-schema-id: <anonymous-schema-190>
+            dataschema:
+              type: string
+              const: >-
+                urn:warehouse:workforce-management:events:AssociateShiftStarted:v1
+              x-parser-schema-id: <anonymous-schema-191>
+            data:
+              type: object
+              description: The fields of the fact this service reads.
+              required:
+                - associate_id
+              properties:
+                associate_id:
+                  type: string
+                  description: >-
+                    The associate (1 to 64 bytes of text without a control
+                    character or U+FFFD); must equal the subject.
+                  x-parser-schema-id: <anonymous-schema-192>
+                site_code:
+                  type: string
+                  description: >-
+                    The canonical site the associate works at. OMITTED when
+                    unknown; a value that is present is a valid site code (1 to
+                    64 bytes, never empty, never padded).
+                  x-parser-schema-id: <anonymous-schema-193>
+              x-parser-schema-id: AssociateShiftStartedData
+          x-parser-schema-id: AssociateShiftStartedEvent
+        bindings:
+          kafka:
+            key:
+              type: string
+              description: >-
+                The associate id (the CloudEvents subject). A message whose
+                subject or key differs from the associate id of its data is
+                dead-lettered.
+        x-parser-unique-object-id: workforce-management-AssociateShiftStarted
+      - name: AssociateShiftEnded
+        title: Associate shift ended (from workforce-management, consumed)
+        summary: >-
+          An associate's roster entry closed on the floor, at a site when the
+          producer knows it.
+        description: >-
+          CONSUMED, not produced (ADR 0016). Copied from the producer's own
+          contract, pinned byte for byte like AssociateShiftStarted: type
+          `com.warehouse.wes.workforce-management.associate.AssociateShiftEnded`,
+          dataschema
+          `urn:warehouse:workforce-management:events:AssociateShiftEnded:v1`,
+          same key, subject and `site_code` rules. An end is paired with the
+          start right before it for the same associate and site; an end with no
+          such start is kept and belongs to no assignment.
+        contentType: application/cloudevents+json
+        tags:
+          - name: consumed
+          - name: workforce-management
+        payload:
+          type: object
+          description: >-
+            The CloudEvents 1.0 envelope of workforce-management's
+            AssociateShiftEnded (integration form), as this service reads it.
+          required:
+            - specversion
+            - id
+            - source
+            - type
+            - subject
+            - time
+            - dataschema
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-194>
+            id:
+              type: string
+              minLength: 1
+              description: >-
+                The CloudEvents id; the consumer claims it, so a redelivery is a
+                no-op.
+              x-parser-schema-id: <anonymous-schema-195>
+            source:
+              type: string
+              const: /warehouse/workforce-management
+              x-parser-schema-id: <anonymous-schema-196>
+            type:
+              type: string
+              const: >-
+                com.warehouse.wes.workforce-management.associate.AssociateShiftEnded
+              x-parser-schema-id: <anonymous-schema-197>
+            subject:
+              type: string
+              minLength: 1
+              description: The associate id; also the Kafka message key.
+              x-parser-schema-id: <anonymous-schema-198>
+            time:
+              type: string
+              format: date-time
+              description: >-
+                When the roster entry was closed; the instant the adherence
+                judges.
+              x-parser-schema-id: <anonymous-schema-199>
+            dataschema:
+              type: string
+              const: urn:warehouse:workforce-management:events:AssociateShiftEnded:v1
+              x-parser-schema-id: <anonymous-schema-200>
+            data:
+              type: object
+              description: The fields of the fact this service reads.
+              required:
+                - associate_id
+              properties:
+                associate_id:
+                  type: string
+                  description: The associate; must equal the subject.
+                  x-parser-schema-id: <anonymous-schema-201>
+                site_code:
+                  type: string
+                  description: >-
+                    The canonical site the associate works at. OMITTED when
+                    unknown.
+                  x-parser-schema-id: <anonymous-schema-202>
+              x-parser-schema-id: AssociateShiftEndedData
+          x-parser-schema-id: AssociateShiftEndedEvent
+        bindings:
+          kafka:
+            key:
+              type: string
+              description: The associate id (the CloudEvents subject).
+        x-parser-unique-object-id: workforce-management-AssociateShiftEnded
+    x-parser-unique-object-id: receiveAttendance
   receiveLabourPlanCommitted:
     action: receive
     title: Receive the labour plans of warehouse-planning
@@ -2467,23 +3399,23 @@ operations:
               specversion:
                 type: string
                 const: '1.0'
-                x-parser-schema-id: <anonymous-schema-152>
+                x-parser-schema-id: <anonymous-schema-168>
               id:
                 type: string
                 minLength: 1
                 description: >-
                   The CloudEvents id; the consumer claims it, so a redelivery is
                   a no-op.
-                x-parser-schema-id: <anonymous-schema-153>
+                x-parser-schema-id: <anonymous-schema-169>
               source:
                 type: string
                 const: /warehouse/warehouse-planning
-                x-parser-schema-id: <anonymous-schema-154>
+                x-parser-schema-id: <anonymous-schema-170>
               type:
                 type: string
                 const: >-
                   com.warehouse.wes.warehouse-planning.labourplan.LabourPlanCommitted
-                x-parser-schema-id: <anonymous-schema-155>
+                x-parser-schema-id: <anonymous-schema-171>
               subject:
                 type: string
                 minLength: 1
@@ -2491,11 +3423,11 @@ operations:
                   site_id/shift_id/path_id; also the Kafka message key. A
                   message whose subject or key is anything else is
                   dead-lettered.
-                x-parser-schema-id: <anonymous-schema-156>
+                x-parser-schema-id: <anonymous-schema-172>
               dataschema:
                 type: string
                 const: urn:warehouse:warehouse-planning:events:LabourPlanCommitted:v1
-                x-parser-schema-id: <anonymous-schema-157>
+                x-parser-schema-id: <anonymous-schema-173>
               data:
                 type: object
                 description: >-
@@ -2514,33 +3446,33 @@ operations:
                 properties:
                   site_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-158>
+                    x-parser-schema-id: <anonymous-schema-174>
                   shift_id:
                     type: string
                     description: The planner's own shift key (not a scheduled_shift_id).
-                    x-parser-schema-id: <anonymous-schema-159>
+                    x-parser-schema-id: <anonymous-schema-175>
                   path_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-160>
+                    x-parser-schema-id: <anonymous-schema-176>
                   planned_heads:
                     type: integer
                     minimum: 0
                     description: >-
                       The heads the path needs for the shift. A value beyond
                       2147483647 is dead-lettered.
-                    x-parser-schema-id: <anonymous-schema-161>
+                    x-parser-schema-id: <anonymous-schema-177>
                   rate_units_per_hour:
                     type: number
                     exclusiveMinimum: 0
-                    x-parser-schema-id: <anonymous-schema-162>
+                    x-parser-schema-id: <anonymous-schema-178>
                   hours:
                     type: number
                     exclusiveMinimum: 0
-                    x-parser-schema-id: <anonymous-schema-163>
+                    x-parser-schema-id: <anonymous-schema-179>
                   installed_stations:
                     type: integer
                     minimum: 0
-                    x-parser-schema-id: <anonymous-schema-164>
+                    x-parser-schema-id: <anonymous-schema-180>
                   shift_start:
                     type: string
                     format: date-time
@@ -2548,20 +3480,20 @@ operations:
                       Optional; omitted when the plan has none. The zero instant
                       (0001-01-01T00:00:00Z) is refused as malformed, it stands
                       for no start here.
-                    x-parser-schema-id: <anonymous-schema-165>
+                    x-parser-schema-id: <anonymous-schema-181>
                   heads_source:
                     type: string
                     enum:
                       - request
                       - forecast
-                    x-parser-schema-id: <anonymous-schema-166>
+                    x-parser-schema-id: <anonymous-schema-182>
                   scheduled_shift_id:
                     type: string
                     minLength: 1
                     description: >-
                       Optional; omitted when the plan names none. A canonical
                       lower-case UUID version 7; anything else is dead-lettered.
-                    x-parser-schema-id: <anonymous-schema-167>
+                    x-parser-schema-id: <anonymous-schema-183>
                   version:
                     type: integer
                     format: int64
@@ -2569,7 +3501,7 @@ operations:
                     description: >-
                       Applied only when higher than the version held for the
                       key.
-                    x-parser-schema-id: <anonymous-schema-168>
+                    x-parser-schema-id: <anonymous-schema-184>
                 x-parser-schema-id: LabourPlanCommittedData
             x-parser-schema-id: LabourPlanCommittedEvent
           bindings:
@@ -2623,34 +3555,34 @@ operations:
             specversion:
               type: string
               const: '1.0'
-              x-parser-schema-id: <anonymous-schema-152>
+              x-parser-schema-id: <anonymous-schema-168>
             id:
               type: string
               minLength: 1
               description: >-
                 The CloudEvents id; the consumer claims it, so a redelivery is a
                 no-op.
-              x-parser-schema-id: <anonymous-schema-153>
+              x-parser-schema-id: <anonymous-schema-169>
             source:
               type: string
               const: /warehouse/warehouse-planning
-              x-parser-schema-id: <anonymous-schema-154>
+              x-parser-schema-id: <anonymous-schema-170>
             type:
               type: string
               const: >-
                 com.warehouse.wes.warehouse-planning.labourplan.LabourPlanCommitted
-              x-parser-schema-id: <anonymous-schema-155>
+              x-parser-schema-id: <anonymous-schema-171>
             subject:
               type: string
               minLength: 1
               description: >-
                 site_id/shift_id/path_id; also the Kafka message key. A message
                 whose subject or key is anything else is dead-lettered.
-              x-parser-schema-id: <anonymous-schema-156>
+              x-parser-schema-id: <anonymous-schema-172>
             dataschema:
               type: string
               const: urn:warehouse:warehouse-planning:events:LabourPlanCommitted:v1
-              x-parser-schema-id: <anonymous-schema-157>
+              x-parser-schema-id: <anonymous-schema-173>
             data:
               type: object
               description: >-
@@ -2669,33 +3601,33 @@ operations:
               properties:
                 site_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-158>
+                  x-parser-schema-id: <anonymous-schema-174>
                 shift_id:
                   type: string
                   description: The planner's own shift key (not a scheduled_shift_id).
-                  x-parser-schema-id: <anonymous-schema-159>
+                  x-parser-schema-id: <anonymous-schema-175>
                 path_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-160>
+                  x-parser-schema-id: <anonymous-schema-176>
                 planned_heads:
                   type: integer
                   minimum: 0
                   description: >-
                     The heads the path needs for the shift. A value beyond
                     2147483647 is dead-lettered.
-                  x-parser-schema-id: <anonymous-schema-161>
+                  x-parser-schema-id: <anonymous-schema-177>
                 rate_units_per_hour:
                   type: number
                   exclusiveMinimum: 0
-                  x-parser-schema-id: <anonymous-schema-162>
+                  x-parser-schema-id: <anonymous-schema-178>
                 hours:
                   type: number
                   exclusiveMinimum: 0
-                  x-parser-schema-id: <anonymous-schema-163>
+                  x-parser-schema-id: <anonymous-schema-179>
                 installed_stations:
                   type: integer
                   minimum: 0
-                  x-parser-schema-id: <anonymous-schema-164>
+                  x-parser-schema-id: <anonymous-schema-180>
                 shift_start:
                   type: string
                   format: date-time
@@ -2703,26 +3635,26 @@ operations:
                     Optional; omitted when the plan has none. The zero instant
                     (0001-01-01T00:00:00Z) is refused as malformed, it stands
                     for no start here.
-                  x-parser-schema-id: <anonymous-schema-165>
+                  x-parser-schema-id: <anonymous-schema-181>
                 heads_source:
                   type: string
                   enum:
                     - request
                     - forecast
-                  x-parser-schema-id: <anonymous-schema-166>
+                  x-parser-schema-id: <anonymous-schema-182>
                 scheduled_shift_id:
                   type: string
                   minLength: 1
                   description: >-
                     Optional; omitted when the plan names none. A canonical
                     lower-case UUID version 7; anything else is dead-lettered.
-                  x-parser-schema-id: <anonymous-schema-167>
+                  x-parser-schema-id: <anonymous-schema-183>
                 version:
                   type: integer
                   format: int64
                   minimum: 1
                   description: Applied only when higher than the version held for the key.
-                  x-parser-schema-id: <anonymous-schema-168>
+                  x-parser-schema-id: <anonymous-schema-184>
               x-parser-schema-id: LabourPlanCommittedData
           x-parser-schema-id: LabourPlanCommittedEvent
         bindings:
@@ -2742,15 +3674,16 @@ operations:
       through the transactional outbox.
     description: >-
       The service sends the events of the ScheduledShift, WorkProfile,
-      WorkRulePolicy and WorkSchedule aggregates and of the coverage read model
-      to `warehouse.workforce-scheduling.events`. Consumers route on the full
-      `type`.
+      WorkRulePolicy and WorkSchedule aggregates and of the coverage and
+      adherence read models to `warehouse.workforce-scheduling.events`.
+      Consumers route on the full `type`.
     tags:
       - name: shift
       - name: associate
       - name: workrulepolicy
       - name: schedule
       - name: coverage
+      - name: adherence
     channel:
       address: warehouse.workforce-scheduling.events
       title: workforce-scheduling integration topic
@@ -4745,6 +5678,236 @@ operations:
                   version: 3
                   occurred_at: '2026-12-21T13:00:00Z'
           x-parser-unique-object-id: workforce-scheduling-CoverageGapDetected
+        workforce-scheduling-ScheduleAdherenceMissed:
+          x-no-consumer-reason: >-
+            pending: warehouse-console is the intended reader (ADR 0016): it
+            declares this type in its own asyncapi when its consumer lands, and
+            this reason is deleted then
+          name: ScheduleAdherenceMissed
+          title: ScheduleAdherenceMissed
+          summary: >-
+            An associate of a published roster came late or did not come to a
+            shift.
+          description: >-
+            CloudEvents 1.0 structured event of type
+            `com.warehouse.wms.workforce-scheduling.adherence.ScheduleAdherenceMissed`.
+            Raised when the adherence row of an assignment enters `late` or
+            `no_show`, never twice for one status of one row (a no show that a
+            late start turns into late is raised again, at a higher `version`:
+            the first is true when raised and the second corrects it). A miss
+            that is found more than 24 hours after the scheduled start is judged
+            and not raised (a backlog after an outage must not burst into
+            alerts). It is raised only by a deployment that collects the
+            attendance facts. Dedupe on the CloudEvents `id`; keep the highest
+            `version` per (`scheduled_shift_id`, `associate_id`). A report and
+            an alert for the planner, never an input of a scheduling decision.
+          contentType: application/cloudevents+json
+          headers:
+            type: object
+            description: >-
+              The Kafka headers every message carries. `content-type` marks the
+              structured CloudEvents mode; `traceparent` and `tracestate` are
+              the W3C trace context of the request that raised the event,
+              captured when the event was written (not when the relay sent it).
+            required:
+              - content-type
+            properties:
+              content-type:
+                type: string
+                const: application/cloudevents+json; charset=UTF-8
+                x-parser-schema-id: <anonymous-schema-1>
+              traceparent:
+                type: string
+                description: >-
+                  W3C trace context `traceparent` of the request that raised the
+                  event; absent when the request carried no trace.
+                x-parser-schema-id: <anonymous-schema-2>
+              tracestate:
+                type: string
+                description: >-
+                  W3C `tracestate` of that request; present only when the
+                  request carried one.
+                x-parser-schema-id: <anonymous-schema-3>
+            x-parser-schema-id: EventHeaders
+          payload:
+            type: object
+            description: The CloudEvents 1.0 envelope of ScheduleAdherenceMissed.
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-152>
+              id:
+                type: string
+                minLength: 1
+                description: >-
+                  CloudEvents id (UUID version 4), minted once for the
+                  occurrence and stored with the outbox row: a relay retry
+                  republishes the same id. Consumers dedupe on it.
+                x-parser-schema-id: <anonymous-schema-153>
+              source:
+                type: string
+                const: /warehouse/workforce-scheduling
+                x-parser-schema-id: <anonymous-schema-154>
+              type:
+                type: string
+                const: >-
+                  com.warehouse.wms.workforce-scheduling.adherence.ScheduleAdherenceMissed
+                x-parser-schema-id: <anonymous-schema-155>
+              subject:
+                type: string
+                minLength: 1
+                description: >-
+                  The adherence key, site/scheduled_shift_id/associate_id; also
+                  the Kafka message key.
+                x-parser-schema-id: <anonymous-schema-156>
+              time:
+                type: string
+                format: date-time
+                description: When the domain event occurred (UTC).
+                x-parser-schema-id: <anonymous-schema-157>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-158>
+              dataschema:
+                type: string
+                const: >-
+                  urn:warehouse:workforce-scheduling:events:ScheduleAdherenceMissed:v1
+                x-parser-schema-id: <anonymous-schema-159>
+              data:
+                type: object
+                description: >-
+                  An assignment of a published roster whose associate came late
+                  or did not come. Keep the highest `version` per
+                  (`scheduled_shift_id`, `associate_id`). The associate is an
+                  opaque id: no name, wage, cost or score.
+                required:
+                  - site
+                  - scheduled_shift_id
+                  - associate_id
+                  - outcome
+                  - scheduled_start
+                  - minutes_late
+                  - version
+                  - occurred_at
+                properties:
+                  site:
+                    type: string
+                    minLength: 1
+                    maxLength: 64
+                    description: The site code (1 to 64 bytes) of the schedule.
+                    x-parser-schema-id: <anonymous-schema-160>
+                  scheduled_shift_id:
+                    type: string
+                    pattern: >-
+                      ^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$
+                    description: >-
+                      The scheduled shift (a canonical lower-case version 7
+                      UUID).
+                    x-parser-schema-id: <anonymous-schema-161>
+                  associate_id:
+                    type: string
+                    minLength: 1
+                    maxLength: 64
+                    description: The associate, an opaque id.
+                    x-parser-schema-id: <anonymous-schema-162>
+                  outcome:
+                    type: string
+                    enum:
+                      - late
+                      - no_show
+                    description: What the row entered.
+                    x-parser-schema-id: <anonymous-schema-163>
+                  scheduled_start:
+                    type: string
+                    format: date-time
+                    description: The start of the shift window (UTC).
+                    x-parser-schema-id: <anonymous-schema-164>
+                  minutes_late:
+                    type: integer
+                    minimum: 0
+                    description: >-
+                      Whole minutes between the scheduled start and the first
+                      start seen; 0 for a no show.
+                    x-parser-schema-id: <anonymous-schema-165>
+                  version:
+                    type: integer
+                    minimum: 1
+                    description: >-
+                      The version of the adherence row; it moves by one on every
+                      change of what the row says.
+                    x-parser-schema-id: <anonymous-schema-166>
+                  occurred_at:
+                    type: string
+                    format: date-time
+                    description: When the row was judged (UTC).
+                    x-parser-schema-id: <anonymous-schema-167>
+                x-parser-schema-id: ScheduleAdherenceMissedData
+            x-parser-schema-id: ScheduleAdherenceMissedEvent
+          bindings:
+            kafka:
+              key:
+                type: string
+                description: >-
+                  The adherence key, site/scheduled_shift_id/associate_id (the
+                  CloudEvents subject): the changes of one assignment stay in
+                  order on one partition. A site or an associate id may hold a
+                  slash: read the fields of `data`, never split the key.
+          examples:
+            - name: no-show
+              payload:
+                specversion: '1.0'
+                id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e12
+                source: /warehouse/workforce-scheduling
+                type: >-
+                  com.warehouse.wms.workforce-scheduling.adherence.ScheduleAdherenceMissed
+                subject: WH1/0194f3c2-7b1a-7c3e-8a5d-1234567890ab/A-1001
+                datacontenttype: application/json
+                dataschema: >-
+                  urn:warehouse:workforce-scheduling:events:ScheduleAdherenceMissed:v1
+                time: '2026-12-21T09:00:00Z'
+                data:
+                  site: WH1
+                  scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-1234567890ab
+                  associate_id: A-1001
+                  outcome: no_show
+                  scheduled_start: '2026-12-21T08:00:00Z'
+                  minutes_late: 0
+                  version: 2
+                  occurred_at: '2026-12-21T09:00:00Z'
+            - name: late
+              payload:
+                specversion: '1.0'
+                id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e11
+                source: /warehouse/workforce-scheduling
+                type: >-
+                  com.warehouse.wms.workforce-scheduling.adherence.ScheduleAdherenceMissed
+                subject: WH1/0194f3c2-7b1a-7c3e-8a5d-1234567890ab/A-1001
+                datacontenttype: application/json
+                dataschema: >-
+                  urn:warehouse:workforce-scheduling:events:ScheduleAdherenceMissed:v1
+                time: '2026-12-21T09:35:00Z'
+                data:
+                  site: WH1
+                  scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-1234567890ab
+                  associate_id: A-1001
+                  outcome: late
+                  scheduled_start: '2026-12-21T08:00:00Z'
+                  minutes_late: 90
+                  version: 3
+                  occurred_at: '2026-12-21T09:35:00Z'
+          x-parser-unique-object-id: workforce-scheduling-ScheduleAdherenceMissed
       x-eventcatalog-channel-version: 1.0.0
       x-parser-unique-object-id: workforceSchedulingEvents
     messages:
@@ -6710,6 +7873,233 @@ operations:
                 version: 3
                 occurred_at: '2026-12-21T13:00:00Z'
         x-parser-unique-object-id: workforce-scheduling-CoverageGapDetected
+      - x-no-consumer-reason: >-
+          pending: warehouse-console is the intended reader (ADR 0016): it
+          declares this type in its own asyncapi when its consumer lands, and
+          this reason is deleted then
+        name: ScheduleAdherenceMissed
+        title: ScheduleAdherenceMissed
+        summary: >-
+          An associate of a published roster came late or did not come to a
+          shift.
+        description: >-
+          CloudEvents 1.0 structured event of type
+          `com.warehouse.wms.workforce-scheduling.adherence.ScheduleAdherenceMissed`.
+          Raised when the adherence row of an assignment enters `late` or
+          `no_show`, never twice for one status of one row (a no show that a
+          late start turns into late is raised again, at a higher `version`: the
+          first is true when raised and the second corrects it). A miss that is
+          found more than 24 hours after the scheduled start is judged and not
+          raised (a backlog after an outage must not burst into alerts). It is
+          raised only by a deployment that collects the attendance facts. Dedupe
+          on the CloudEvents `id`; keep the highest `version` per
+          (`scheduled_shift_id`, `associate_id`). A report and an alert for the
+          planner, never an input of a scheduling decision.
+        contentType: application/cloudevents+json
+        headers:
+          type: object
+          description: >-
+            The Kafka headers every message carries. `content-type` marks the
+            structured CloudEvents mode; `traceparent` and `tracestate` are the
+            W3C trace context of the request that raised the event, captured
+            when the event was written (not when the relay sent it).
+          required:
+            - content-type
+          properties:
+            content-type:
+              type: string
+              const: application/cloudevents+json; charset=UTF-8
+              x-parser-schema-id: <anonymous-schema-1>
+            traceparent:
+              type: string
+              description: >-
+                W3C trace context `traceparent` of the request that raised the
+                event; absent when the request carried no trace.
+              x-parser-schema-id: <anonymous-schema-2>
+            tracestate:
+              type: string
+              description: >-
+                W3C `tracestate` of that request; present only when the request
+                carried one.
+              x-parser-schema-id: <anonymous-schema-3>
+          x-parser-schema-id: EventHeaders
+        payload:
+          type: object
+          description: The CloudEvents 1.0 envelope of ScheduleAdherenceMissed.
+          required:
+            - specversion
+            - id
+            - source
+            - type
+            - subject
+            - time
+            - datacontenttype
+            - dataschema
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-152>
+            id:
+              type: string
+              minLength: 1
+              description: >-
+                CloudEvents id (UUID version 4), minted once for the occurrence
+                and stored with the outbox row: a relay retry republishes the
+                same id. Consumers dedupe on it.
+              x-parser-schema-id: <anonymous-schema-153>
+            source:
+              type: string
+              const: /warehouse/workforce-scheduling
+              x-parser-schema-id: <anonymous-schema-154>
+            type:
+              type: string
+              const: >-
+                com.warehouse.wms.workforce-scheduling.adherence.ScheduleAdherenceMissed
+              x-parser-schema-id: <anonymous-schema-155>
+            subject:
+              type: string
+              minLength: 1
+              description: >-
+                The adherence key, site/scheduled_shift_id/associate_id; also
+                the Kafka message key.
+              x-parser-schema-id: <anonymous-schema-156>
+            time:
+              type: string
+              format: date-time
+              description: When the domain event occurred (UTC).
+              x-parser-schema-id: <anonymous-schema-157>
+            datacontenttype:
+              type: string
+              const: application/json
+              x-parser-schema-id: <anonymous-schema-158>
+            dataschema:
+              type: string
+              const: >-
+                urn:warehouse:workforce-scheduling:events:ScheduleAdherenceMissed:v1
+              x-parser-schema-id: <anonymous-schema-159>
+            data:
+              type: object
+              description: >-
+                An assignment of a published roster whose associate came late or
+                did not come. Keep the highest `version` per
+                (`scheduled_shift_id`, `associate_id`). The associate is an
+                opaque id: no name, wage, cost or score.
+              required:
+                - site
+                - scheduled_shift_id
+                - associate_id
+                - outcome
+                - scheduled_start
+                - minutes_late
+                - version
+                - occurred_at
+              properties:
+                site:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                  description: The site code (1 to 64 bytes) of the schedule.
+                  x-parser-schema-id: <anonymous-schema-160>
+                scheduled_shift_id:
+                  type: string
+                  pattern: >-
+                    ^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$
+                  description: The scheduled shift (a canonical lower-case version 7 UUID).
+                  x-parser-schema-id: <anonymous-schema-161>
+                associate_id:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                  description: The associate, an opaque id.
+                  x-parser-schema-id: <anonymous-schema-162>
+                outcome:
+                  type: string
+                  enum:
+                    - late
+                    - no_show
+                  description: What the row entered.
+                  x-parser-schema-id: <anonymous-schema-163>
+                scheduled_start:
+                  type: string
+                  format: date-time
+                  description: The start of the shift window (UTC).
+                  x-parser-schema-id: <anonymous-schema-164>
+                minutes_late:
+                  type: integer
+                  minimum: 0
+                  description: >-
+                    Whole minutes between the scheduled start and the first
+                    start seen; 0 for a no show.
+                  x-parser-schema-id: <anonymous-schema-165>
+                version:
+                  type: integer
+                  minimum: 1
+                  description: >-
+                    The version of the adherence row; it moves by one on every
+                    change of what the row says.
+                  x-parser-schema-id: <anonymous-schema-166>
+                occurred_at:
+                  type: string
+                  format: date-time
+                  description: When the row was judged (UTC).
+                  x-parser-schema-id: <anonymous-schema-167>
+              x-parser-schema-id: ScheduleAdherenceMissedData
+          x-parser-schema-id: ScheduleAdherenceMissedEvent
+        bindings:
+          kafka:
+            key:
+              type: string
+              description: >-
+                The adherence key, site/scheduled_shift_id/associate_id (the
+                CloudEvents subject): the changes of one assignment stay in
+                order on one partition. A site or an associate id may hold a
+                slash: read the fields of `data`, never split the key.
+        examples:
+          - name: no-show
+            payload:
+              specversion: '1.0'
+              id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e12
+              source: /warehouse/workforce-scheduling
+              type: >-
+                com.warehouse.wms.workforce-scheduling.adherence.ScheduleAdherenceMissed
+              subject: WH1/0194f3c2-7b1a-7c3e-8a5d-1234567890ab/A-1001
+              datacontenttype: application/json
+              dataschema: >-
+                urn:warehouse:workforce-scheduling:events:ScheduleAdherenceMissed:v1
+              time: '2026-12-21T09:00:00Z'
+              data:
+                site: WH1
+                scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-1234567890ab
+                associate_id: A-1001
+                outcome: no_show
+                scheduled_start: '2026-12-21T08:00:00Z'
+                minutes_late: 0
+                version: 2
+                occurred_at: '2026-12-21T09:00:00Z'
+          - name: late
+            payload:
+              specversion: '1.0'
+              id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e11
+              source: /warehouse/workforce-scheduling
+              type: >-
+                com.warehouse.wms.workforce-scheduling.adherence.ScheduleAdherenceMissed
+              subject: WH1/0194f3c2-7b1a-7c3e-8a5d-1234567890ab/A-1001
+              datacontenttype: application/json
+              dataschema: >-
+                urn:warehouse:workforce-scheduling:events:ScheduleAdherenceMissed:v1
+              time: '2026-12-21T09:35:00Z'
+              data:
+                site: WH1
+                scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-1234567890ab
+                associate_id: A-1001
+                outcome: late
+                scheduled_start: '2026-12-21T08:00:00Z'
+                minutes_late: 90
+                version: 3
+                occurred_at: '2026-12-21T09:35:00Z'
+        x-parser-unique-object-id: workforce-scheduling-ScheduleAdherenceMissed
     x-parser-unique-object-id: publishWorkforceSchedulingEvents
 components:
   messages:
@@ -8461,34 +9851,34 @@ components:
           specversion:
             type: string
             const: '1.0'
-            x-parser-schema-id: <anonymous-schema-152>
+            x-parser-schema-id: <anonymous-schema-168>
           id:
             type: string
             minLength: 1
             description: >-
               The CloudEvents id; the consumer claims it, so a redelivery is a
               no-op.
-            x-parser-schema-id: <anonymous-schema-153>
+            x-parser-schema-id: <anonymous-schema-169>
           source:
             type: string
             const: /warehouse/warehouse-planning
-            x-parser-schema-id: <anonymous-schema-154>
+            x-parser-schema-id: <anonymous-schema-170>
           type:
             type: string
             const: >-
               com.warehouse.wes.warehouse-planning.labourplan.LabourPlanCommitted
-            x-parser-schema-id: <anonymous-schema-155>
+            x-parser-schema-id: <anonymous-schema-171>
           subject:
             type: string
             minLength: 1
             description: >-
               site_id/shift_id/path_id; also the Kafka message key. A message
               whose subject or key is anything else is dead-lettered.
-            x-parser-schema-id: <anonymous-schema-156>
+            x-parser-schema-id: <anonymous-schema-172>
           dataschema:
             type: string
             const: urn:warehouse:warehouse-planning:events:LabourPlanCommitted:v1
-            x-parser-schema-id: <anonymous-schema-157>
+            x-parser-schema-id: <anonymous-schema-173>
           data:
             type: object
             description: >-
@@ -8507,33 +9897,33 @@ components:
             properties:
               site_id:
                 type: string
-                x-parser-schema-id: <anonymous-schema-158>
+                x-parser-schema-id: <anonymous-schema-174>
               shift_id:
                 type: string
                 description: The planner's own shift key (not a scheduled_shift_id).
-                x-parser-schema-id: <anonymous-schema-159>
+                x-parser-schema-id: <anonymous-schema-175>
               path_id:
                 type: string
-                x-parser-schema-id: <anonymous-schema-160>
+                x-parser-schema-id: <anonymous-schema-176>
               planned_heads:
                 type: integer
                 minimum: 0
                 description: >-
                   The heads the path needs for the shift. A value beyond
                   2147483647 is dead-lettered.
-                x-parser-schema-id: <anonymous-schema-161>
+                x-parser-schema-id: <anonymous-schema-177>
               rate_units_per_hour:
                 type: number
                 exclusiveMinimum: 0
-                x-parser-schema-id: <anonymous-schema-162>
+                x-parser-schema-id: <anonymous-schema-178>
               hours:
                 type: number
                 exclusiveMinimum: 0
-                x-parser-schema-id: <anonymous-schema-163>
+                x-parser-schema-id: <anonymous-schema-179>
               installed_stations:
                 type: integer
                 minimum: 0
-                x-parser-schema-id: <anonymous-schema-164>
+                x-parser-schema-id: <anonymous-schema-180>
               shift_start:
                 type: string
                 format: date-time
@@ -8541,26 +9931,26 @@ components:
                   Optional; omitted when the plan has none. The zero instant
                   (0001-01-01T00:00:00Z) is refused as malformed, it stands for
                   no start here.
-                x-parser-schema-id: <anonymous-schema-165>
+                x-parser-schema-id: <anonymous-schema-181>
               heads_source:
                 type: string
                 enum:
                   - request
                   - forecast
-                x-parser-schema-id: <anonymous-schema-166>
+                x-parser-schema-id: <anonymous-schema-182>
               scheduled_shift_id:
                 type: string
                 minLength: 1
                 description: >-
                   Optional; omitted when the plan names none. A canonical
                   lower-case UUID version 7; anything else is dead-lettered.
-                x-parser-schema-id: <anonymous-schema-167>
+                x-parser-schema-id: <anonymous-schema-183>
               version:
                 type: integer
                 format: int64
                 minimum: 1
                 description: Applied only when higher than the version held for the key.
-                x-parser-schema-id: <anonymous-schema-168>
+                x-parser-schema-id: <anonymous-schema-184>
             x-parser-schema-id: LabourPlanCommittedData
         x-parser-schema-id: LabourPlanCommittedEvent
       bindings:
@@ -8807,6 +10197,435 @@ components:
               version: 3
               occurred_at: '2026-12-21T13:00:00Z'
       x-parser-unique-object-id: workforce-scheduling-CoverageGapDetected
+    workforce-management-AssociateShiftStarted:
+      name: AssociateShiftStarted
+      title: Associate shift started (from workforce-management, consumed)
+      summary: >-
+        An associate's roster entry opened on the floor, at a site when the
+        producer knows it.
+      description: >-
+        CONSUMED, not produced (ADR 0016). Copied from the producer's own
+        contract, which this repo pins byte for byte
+        (`internal/adapters/inbound/kafka/testdata/workforce-management.asyncapi.yaml`,
+        registered in `contracts/pinned.json`): CloudEvents type
+        `com.warehouse.wes.workforce-management.associate.AssociateShiftStarted`,
+        `source` `/warehouse/workforce-management`, `subject` and Kafka key the
+        associate id, dataschema
+        `urn:warehouse:workforce-management:events:AssociateShiftStarted:v1`.
+        `time` is when the roster entry was created and is the instant the
+        adherence judges. `site_code` is optional and OMITTED (never null, never
+        empty) when the producer does not know the site: absence means unknown,
+        never all sites. A change here is a change of what the producer
+        promises: it follows the pin, never the other way round.
+      contentType: application/cloudevents+json
+      tags:
+        - name: consumed
+        - name: workforce-management
+      payload:
+        type: object
+        description: >-
+          The CloudEvents 1.0 envelope of workforce-management's
+          AssociateShiftStarted (integration form), as this service reads it.
+        required:
+          - specversion
+          - id
+          - source
+          - type
+          - subject
+          - time
+          - dataschema
+          - data
+        properties:
+          specversion:
+            type: string
+            const: '1.0'
+            x-parser-schema-id: <anonymous-schema-185>
+          id:
+            type: string
+            minLength: 1
+            description: >-
+              The CloudEvents id; the consumer claims it, so a redelivery is a
+              no-op.
+            x-parser-schema-id: <anonymous-schema-186>
+          source:
+            type: string
+            const: /warehouse/workforce-management
+            x-parser-schema-id: <anonymous-schema-187>
+          type:
+            type: string
+            const: >-
+              com.warehouse.wes.workforce-management.associate.AssociateShiftStarted
+            x-parser-schema-id: <anonymous-schema-188>
+          subject:
+            type: string
+            minLength: 1
+            description: >-
+              The associate id; also the Kafka message key. A message whose
+              subject or key is anything else is dead-lettered.
+            x-parser-schema-id: <anonymous-schema-189>
+          time:
+            type: string
+            format: date-time
+            description: >-
+              When the roster entry was created; the instant the adherence
+              judges. A time up to an hour ahead of the clock of this service is
+              applied as of that clock (a skew between two clocks); a time
+              further ahead is dead-lettered.
+            x-parser-schema-id: <anonymous-schema-190>
+          dataschema:
+            type: string
+            const: urn:warehouse:workforce-management:events:AssociateShiftStarted:v1
+            x-parser-schema-id: <anonymous-schema-191>
+          data:
+            type: object
+            description: The fields of the fact this service reads.
+            required:
+              - associate_id
+            properties:
+              associate_id:
+                type: string
+                description: >-
+                  The associate (1 to 64 bytes of text without a control
+                  character or U+FFFD); must equal the subject.
+                x-parser-schema-id: <anonymous-schema-192>
+              site_code:
+                type: string
+                description: >-
+                  The canonical site the associate works at. OMITTED when
+                  unknown; a value that is present is a valid site code (1 to 64
+                  bytes, never empty, never padded).
+                x-parser-schema-id: <anonymous-schema-193>
+            x-parser-schema-id: AssociateShiftStartedData
+        x-parser-schema-id: AssociateShiftStartedEvent
+      bindings:
+        kafka:
+          key:
+            type: string
+            description: >-
+              The associate id (the CloudEvents subject). A message whose
+              subject or key differs from the associate id of its data is
+              dead-lettered.
+      x-parser-unique-object-id: workforce-management-AssociateShiftStarted
+    workforce-management-AssociateShiftEnded:
+      name: AssociateShiftEnded
+      title: Associate shift ended (from workforce-management, consumed)
+      summary: >-
+        An associate's roster entry closed on the floor, at a site when the
+        producer knows it.
+      description: >-
+        CONSUMED, not produced (ADR 0016). Copied from the producer's own
+        contract, pinned byte for byte like AssociateShiftStarted: type
+        `com.warehouse.wes.workforce-management.associate.AssociateShiftEnded`,
+        dataschema
+        `urn:warehouse:workforce-management:events:AssociateShiftEnded:v1`, same
+        key, subject and `site_code` rules. An end is paired with the start
+        right before it for the same associate and site; an end with no such
+        start is kept and belongs to no assignment.
+      contentType: application/cloudevents+json
+      tags:
+        - name: consumed
+        - name: workforce-management
+      payload:
+        type: object
+        description: >-
+          The CloudEvents 1.0 envelope of workforce-management's
+          AssociateShiftEnded (integration form), as this service reads it.
+        required:
+          - specversion
+          - id
+          - source
+          - type
+          - subject
+          - time
+          - dataschema
+          - data
+        properties:
+          specversion:
+            type: string
+            const: '1.0'
+            x-parser-schema-id: <anonymous-schema-194>
+          id:
+            type: string
+            minLength: 1
+            description: >-
+              The CloudEvents id; the consumer claims it, so a redelivery is a
+              no-op.
+            x-parser-schema-id: <anonymous-schema-195>
+          source:
+            type: string
+            const: /warehouse/workforce-management
+            x-parser-schema-id: <anonymous-schema-196>
+          type:
+            type: string
+            const: >-
+              com.warehouse.wes.workforce-management.associate.AssociateShiftEnded
+            x-parser-schema-id: <anonymous-schema-197>
+          subject:
+            type: string
+            minLength: 1
+            description: The associate id; also the Kafka message key.
+            x-parser-schema-id: <anonymous-schema-198>
+          time:
+            type: string
+            format: date-time
+            description: >-
+              When the roster entry was closed; the instant the adherence
+              judges.
+            x-parser-schema-id: <anonymous-schema-199>
+          dataschema:
+            type: string
+            const: urn:warehouse:workforce-management:events:AssociateShiftEnded:v1
+            x-parser-schema-id: <anonymous-schema-200>
+          data:
+            type: object
+            description: The fields of the fact this service reads.
+            required:
+              - associate_id
+            properties:
+              associate_id:
+                type: string
+                description: The associate; must equal the subject.
+                x-parser-schema-id: <anonymous-schema-201>
+              site_code:
+                type: string
+                description: >-
+                  The canonical site the associate works at. OMITTED when
+                  unknown.
+                x-parser-schema-id: <anonymous-schema-202>
+            x-parser-schema-id: AssociateShiftEndedData
+        x-parser-schema-id: AssociateShiftEndedEvent
+      bindings:
+        kafka:
+          key:
+            type: string
+            description: The associate id (the CloudEvents subject).
+      x-parser-unique-object-id: workforce-management-AssociateShiftEnded
+    workforce-scheduling-ScheduleAdherenceMissed:
+      x-no-consumer-reason: >-
+        pending: warehouse-console is the intended reader (ADR 0016): it
+        declares this type in its own asyncapi when its consumer lands, and this
+        reason is deleted then
+      name: ScheduleAdherenceMissed
+      title: ScheduleAdherenceMissed
+      summary: An associate of a published roster came late or did not come to a shift.
+      description: >-
+        CloudEvents 1.0 structured event of type
+        `com.warehouse.wms.workforce-scheduling.adherence.ScheduleAdherenceMissed`.
+        Raised when the adherence row of an assignment enters `late` or
+        `no_show`, never twice for one status of one row (a no show that a late
+        start turns into late is raised again, at a higher `version`: the first
+        is true when raised and the second corrects it). A miss that is found
+        more than 24 hours after the scheduled start is judged and not raised (a
+        backlog after an outage must not burst into alerts). It is raised only
+        by a deployment that collects the attendance facts. Dedupe on the
+        CloudEvents `id`; keep the highest `version` per (`scheduled_shift_id`,
+        `associate_id`). A report and an alert for the planner, never an input
+        of a scheduling decision.
+      contentType: application/cloudevents+json
+      headers:
+        type: object
+        description: >-
+          The Kafka headers every message carries. `content-type` marks the
+          structured CloudEvents mode; `traceparent` and `tracestate` are the
+          W3C trace context of the request that raised the event, captured when
+          the event was written (not when the relay sent it).
+        required:
+          - content-type
+        properties:
+          content-type:
+            type: string
+            const: application/cloudevents+json; charset=UTF-8
+            x-parser-schema-id: <anonymous-schema-1>
+          traceparent:
+            type: string
+            description: >-
+              W3C trace context `traceparent` of the request that raised the
+              event; absent when the request carried no trace.
+            x-parser-schema-id: <anonymous-schema-2>
+          tracestate:
+            type: string
+            description: >-
+              W3C `tracestate` of that request; present only when the request
+              carried one.
+            x-parser-schema-id: <anonymous-schema-3>
+        x-parser-schema-id: EventHeaders
+      payload:
+        type: object
+        description: The CloudEvents 1.0 envelope of ScheduleAdherenceMissed.
+        required:
+          - specversion
+          - id
+          - source
+          - type
+          - subject
+          - time
+          - datacontenttype
+          - dataschema
+          - data
+        properties:
+          specversion:
+            type: string
+            const: '1.0'
+            x-parser-schema-id: <anonymous-schema-152>
+          id:
+            type: string
+            minLength: 1
+            description: >-
+              CloudEvents id (UUID version 4), minted once for the occurrence
+              and stored with the outbox row: a relay retry republishes the same
+              id. Consumers dedupe on it.
+            x-parser-schema-id: <anonymous-schema-153>
+          source:
+            type: string
+            const: /warehouse/workforce-scheduling
+            x-parser-schema-id: <anonymous-schema-154>
+          type:
+            type: string
+            const: >-
+              com.warehouse.wms.workforce-scheduling.adherence.ScheduleAdherenceMissed
+            x-parser-schema-id: <anonymous-schema-155>
+          subject:
+            type: string
+            minLength: 1
+            description: >-
+              The adherence key, site/scheduled_shift_id/associate_id; also the
+              Kafka message key.
+            x-parser-schema-id: <anonymous-schema-156>
+          time:
+            type: string
+            format: date-time
+            description: When the domain event occurred (UTC).
+            x-parser-schema-id: <anonymous-schema-157>
+          datacontenttype:
+            type: string
+            const: application/json
+            x-parser-schema-id: <anonymous-schema-158>
+          dataschema:
+            type: string
+            const: >-
+              urn:warehouse:workforce-scheduling:events:ScheduleAdherenceMissed:v1
+            x-parser-schema-id: <anonymous-schema-159>
+          data:
+            type: object
+            description: >-
+              An assignment of a published roster whose associate came late or
+              did not come. Keep the highest `version` per
+              (`scheduled_shift_id`, `associate_id`). The associate is an opaque
+              id: no name, wage, cost or score.
+            required:
+              - site
+              - scheduled_shift_id
+              - associate_id
+              - outcome
+              - scheduled_start
+              - minutes_late
+              - version
+              - occurred_at
+            properties:
+              site:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: The site code (1 to 64 bytes) of the schedule.
+                x-parser-schema-id: <anonymous-schema-160>
+              scheduled_shift_id:
+                type: string
+                pattern: >-
+                  ^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$
+                description: The scheduled shift (a canonical lower-case version 7 UUID).
+                x-parser-schema-id: <anonymous-schema-161>
+              associate_id:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: The associate, an opaque id.
+                x-parser-schema-id: <anonymous-schema-162>
+              outcome:
+                type: string
+                enum:
+                  - late
+                  - no_show
+                description: What the row entered.
+                x-parser-schema-id: <anonymous-schema-163>
+              scheduled_start:
+                type: string
+                format: date-time
+                description: The start of the shift window (UTC).
+                x-parser-schema-id: <anonymous-schema-164>
+              minutes_late:
+                type: integer
+                minimum: 0
+                description: >-
+                  Whole minutes between the scheduled start and the first start
+                  seen; 0 for a no show.
+                x-parser-schema-id: <anonymous-schema-165>
+              version:
+                type: integer
+                minimum: 1
+                description: >-
+                  The version of the adherence row; it moves by one on every
+                  change of what the row says.
+                x-parser-schema-id: <anonymous-schema-166>
+              occurred_at:
+                type: string
+                format: date-time
+                description: When the row was judged (UTC).
+                x-parser-schema-id: <anonymous-schema-167>
+            x-parser-schema-id: ScheduleAdherenceMissedData
+        x-parser-schema-id: ScheduleAdherenceMissedEvent
+      bindings:
+        kafka:
+          key:
+            type: string
+            description: >-
+              The adherence key, site/scheduled_shift_id/associate_id (the
+              CloudEvents subject): the changes of one assignment stay in order
+              on one partition. A site or an associate id may hold a slash: read
+              the fields of `data`, never split the key.
+      examples:
+        - name: no-show
+          payload:
+            specversion: '1.0'
+            id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e12
+            source: /warehouse/workforce-scheduling
+            type: >-
+              com.warehouse.wms.workforce-scheduling.adherence.ScheduleAdherenceMissed
+            subject: WH1/0194f3c2-7b1a-7c3e-8a5d-1234567890ab/A-1001
+            datacontenttype: application/json
+            dataschema: >-
+              urn:warehouse:workforce-scheduling:events:ScheduleAdherenceMissed:v1
+            time: '2026-12-21T09:00:00Z'
+            data:
+              site: WH1
+              scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-1234567890ab
+              associate_id: A-1001
+              outcome: no_show
+              scheduled_start: '2026-12-21T08:00:00Z'
+              minutes_late: 0
+              version: 2
+              occurred_at: '2026-12-21T09:00:00Z'
+        - name: late
+          payload:
+            specversion: '1.0'
+            id: 9f7c2a1e-4b3d-4c5a-8e6f-1a2b3c4d5e11
+            source: /warehouse/workforce-scheduling
+            type: >-
+              com.warehouse.wms.workforce-scheduling.adherence.ScheduleAdherenceMissed
+            subject: WH1/0194f3c2-7b1a-7c3e-8a5d-1234567890ab/A-1001
+            datacontenttype: application/json
+            dataschema: >-
+              urn:warehouse:workforce-scheduling:events:ScheduleAdherenceMissed:v1
+            time: '2026-12-21T09:35:00Z'
+            data:
+              site: WH1
+              scheduled_shift_id: 0194f3c2-7b1a-7c3e-8a5d-1234567890ab
+              associate_id: A-1001
+              outcome: late
+              scheduled_start: '2026-12-21T08:00:00Z'
+              minutes_late: 90
+              version: 3
+              occurred_at: '2026-12-21T09:35:00Z'
+      x-parser-unique-object-id: workforce-scheduling-ScheduleAdherenceMissed
   schemas:
     LabourPlanCommittedEvent:
       type: object
@@ -8825,33 +10644,33 @@ components:
         specversion:
           type: string
           const: '1.0'
-          x-parser-schema-id: <anonymous-schema-152>
+          x-parser-schema-id: <anonymous-schema-168>
         id:
           type: string
           minLength: 1
           description: >-
             The CloudEvents id; the consumer claims it, so a redelivery is a
             no-op.
-          x-parser-schema-id: <anonymous-schema-153>
+          x-parser-schema-id: <anonymous-schema-169>
         source:
           type: string
           const: /warehouse/warehouse-planning
-          x-parser-schema-id: <anonymous-schema-154>
+          x-parser-schema-id: <anonymous-schema-170>
         type:
           type: string
           const: com.warehouse.wes.warehouse-planning.labourplan.LabourPlanCommitted
-          x-parser-schema-id: <anonymous-schema-155>
+          x-parser-schema-id: <anonymous-schema-171>
         subject:
           type: string
           minLength: 1
           description: >-
             site_id/shift_id/path_id; also the Kafka message key. A message
             whose subject or key is anything else is dead-lettered.
-          x-parser-schema-id: <anonymous-schema-156>
+          x-parser-schema-id: <anonymous-schema-172>
         dataschema:
           type: string
           const: urn:warehouse:warehouse-planning:events:LabourPlanCommitted:v1
-          x-parser-schema-id: <anonymous-schema-157>
+          x-parser-schema-id: <anonymous-schema-173>
         data:
           type: object
           description: >-
@@ -8870,33 +10689,33 @@ components:
           properties:
             site_id:
               type: string
-              x-parser-schema-id: <anonymous-schema-158>
+              x-parser-schema-id: <anonymous-schema-174>
             shift_id:
               type: string
               description: The planner's own shift key (not a scheduled_shift_id).
-              x-parser-schema-id: <anonymous-schema-159>
+              x-parser-schema-id: <anonymous-schema-175>
             path_id:
               type: string
-              x-parser-schema-id: <anonymous-schema-160>
+              x-parser-schema-id: <anonymous-schema-176>
             planned_heads:
               type: integer
               minimum: 0
               description: >-
                 The heads the path needs for the shift. A value beyond
                 2147483647 is dead-lettered.
-              x-parser-schema-id: <anonymous-schema-161>
+              x-parser-schema-id: <anonymous-schema-177>
             rate_units_per_hour:
               type: number
               exclusiveMinimum: 0
-              x-parser-schema-id: <anonymous-schema-162>
+              x-parser-schema-id: <anonymous-schema-178>
             hours:
               type: number
               exclusiveMinimum: 0
-              x-parser-schema-id: <anonymous-schema-163>
+              x-parser-schema-id: <anonymous-schema-179>
             installed_stations:
               type: integer
               minimum: 0
-              x-parser-schema-id: <anonymous-schema-164>
+              x-parser-schema-id: <anonymous-schema-180>
             shift_start:
               type: string
               format: date-time
@@ -8904,26 +10723,26 @@ components:
                 Optional; omitted when the plan has none. The zero instant
                 (0001-01-01T00:00:00Z) is refused as malformed, it stands for no
                 start here.
-              x-parser-schema-id: <anonymous-schema-165>
+              x-parser-schema-id: <anonymous-schema-181>
             heads_source:
               type: string
               enum:
                 - request
                 - forecast
-              x-parser-schema-id: <anonymous-schema-166>
+              x-parser-schema-id: <anonymous-schema-182>
             scheduled_shift_id:
               type: string
               minLength: 1
               description: >-
                 Optional; omitted when the plan names none. A canonical
                 lower-case UUID version 7; anything else is dead-lettered.
-              x-parser-schema-id: <anonymous-schema-167>
+              x-parser-schema-id: <anonymous-schema-183>
             version:
               type: integer
               format: int64
               minimum: 1
               description: Applied only when higher than the version held for the key.
-              x-parser-schema-id: <anonymous-schema-168>
+              x-parser-schema-id: <anonymous-schema-184>
           x-parser-schema-id: LabourPlanCommittedData
       x-parser-schema-id: LabourPlanCommittedEvent
     LabourPlanCommittedData:
@@ -8944,33 +10763,33 @@ components:
       properties:
         site_id:
           type: string
-          x-parser-schema-id: <anonymous-schema-158>
+          x-parser-schema-id: <anonymous-schema-174>
         shift_id:
           type: string
           description: The planner's own shift key (not a scheduled_shift_id).
-          x-parser-schema-id: <anonymous-schema-159>
+          x-parser-schema-id: <anonymous-schema-175>
         path_id:
           type: string
-          x-parser-schema-id: <anonymous-schema-160>
+          x-parser-schema-id: <anonymous-schema-176>
         planned_heads:
           type: integer
           minimum: 0
           description: >-
             The heads the path needs for the shift. A value beyond 2147483647 is
             dead-lettered.
-          x-parser-schema-id: <anonymous-schema-161>
+          x-parser-schema-id: <anonymous-schema-177>
         rate_units_per_hour:
           type: number
           exclusiveMinimum: 0
-          x-parser-schema-id: <anonymous-schema-162>
+          x-parser-schema-id: <anonymous-schema-178>
         hours:
           type: number
           exclusiveMinimum: 0
-          x-parser-schema-id: <anonymous-schema-163>
+          x-parser-schema-id: <anonymous-schema-179>
         installed_stations:
           type: integer
           minimum: 0
-          x-parser-schema-id: <anonymous-schema-164>
+          x-parser-schema-id: <anonymous-schema-180>
         shift_start:
           type: string
           format: date-time
@@ -8978,26 +10797,26 @@ components:
             Optional; omitted when the plan has none. The zero instant
             (0001-01-01T00:00:00Z) is refused as malformed, it stands for no
             start here.
-          x-parser-schema-id: <anonymous-schema-165>
+          x-parser-schema-id: <anonymous-schema-181>
         heads_source:
           type: string
           enum:
             - request
             - forecast
-          x-parser-schema-id: <anonymous-schema-166>
+          x-parser-schema-id: <anonymous-schema-182>
         scheduled_shift_id:
           type: string
           minLength: 1
           description: >-
             Optional; omitted when the plan names none. A canonical lower-case
             UUID version 7; anything else is dead-lettered.
-          x-parser-schema-id: <anonymous-schema-167>
+          x-parser-schema-id: <anonymous-schema-183>
         version:
           type: integer
           format: int64
           minimum: 1
           description: Applied only when higher than the version held for the key.
-          x-parser-schema-id: <anonymous-schema-168>
+          x-parser-schema-id: <anonymous-schema-184>
       x-parser-schema-id: LabourPlanCommittedData
     ShiftScheduledData:
       type: object
@@ -10850,6 +12669,371 @@ components:
               x-parser-schema-id: <anonymous-schema-151>
           x-parser-schema-id: CoverageGapDetectedData
       x-parser-schema-id: CoverageGapDetectedEvent
+    AssociateShiftStartedEvent:
+      type: object
+      description: >-
+        The CloudEvents 1.0 envelope of workforce-management's
+        AssociateShiftStarted (integration form), as this service reads it.
+      required:
+        - specversion
+        - id
+        - source
+        - type
+        - subject
+        - time
+        - dataschema
+        - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+          x-parser-schema-id: <anonymous-schema-185>
+        id:
+          type: string
+          minLength: 1
+          description: >-
+            The CloudEvents id; the consumer claims it, so a redelivery is a
+            no-op.
+          x-parser-schema-id: <anonymous-schema-186>
+        source:
+          type: string
+          const: /warehouse/workforce-management
+          x-parser-schema-id: <anonymous-schema-187>
+        type:
+          type: string
+          const: >-
+            com.warehouse.wes.workforce-management.associate.AssociateShiftStarted
+          x-parser-schema-id: <anonymous-schema-188>
+        subject:
+          type: string
+          minLength: 1
+          description: >-
+            The associate id; also the Kafka message key. A message whose
+            subject or key is anything else is dead-lettered.
+          x-parser-schema-id: <anonymous-schema-189>
+        time:
+          type: string
+          format: date-time
+          description: >-
+            When the roster entry was created; the instant the adherence judges.
+            A time up to an hour ahead of the clock of this service is applied
+            as of that clock (a skew between two clocks); a time further ahead
+            is dead-lettered.
+          x-parser-schema-id: <anonymous-schema-190>
+        dataschema:
+          type: string
+          const: urn:warehouse:workforce-management:events:AssociateShiftStarted:v1
+          x-parser-schema-id: <anonymous-schema-191>
+        data:
+          type: object
+          description: The fields of the fact this service reads.
+          required:
+            - associate_id
+          properties:
+            associate_id:
+              type: string
+              description: >-
+                The associate (1 to 64 bytes of text without a control character
+                or U+FFFD); must equal the subject.
+              x-parser-schema-id: <anonymous-schema-192>
+            site_code:
+              type: string
+              description: >-
+                The canonical site the associate works at. OMITTED when unknown;
+                a value that is present is a valid site code (1 to 64 bytes,
+                never empty, never padded).
+              x-parser-schema-id: <anonymous-schema-193>
+          x-parser-schema-id: AssociateShiftStartedData
+      x-parser-schema-id: AssociateShiftStartedEvent
+    AssociateShiftStartedData:
+      type: object
+      description: The fields of the fact this service reads.
+      required:
+        - associate_id
+      properties:
+        associate_id:
+          type: string
+          description: >-
+            The associate (1 to 64 bytes of text without a control character or
+            U+FFFD); must equal the subject.
+          x-parser-schema-id: <anonymous-schema-192>
+        site_code:
+          type: string
+          description: >-
+            The canonical site the associate works at. OMITTED when unknown; a
+            value that is present is a valid site code (1 to 64 bytes, never
+            empty, never padded).
+          x-parser-schema-id: <anonymous-schema-193>
+      x-parser-schema-id: AssociateShiftStartedData
+    AssociateShiftEndedEvent:
+      type: object
+      description: >-
+        The CloudEvents 1.0 envelope of workforce-management's
+        AssociateShiftEnded (integration form), as this service reads it.
+      required:
+        - specversion
+        - id
+        - source
+        - type
+        - subject
+        - time
+        - dataschema
+        - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+          x-parser-schema-id: <anonymous-schema-194>
+        id:
+          type: string
+          minLength: 1
+          description: >-
+            The CloudEvents id; the consumer claims it, so a redelivery is a
+            no-op.
+          x-parser-schema-id: <anonymous-schema-195>
+        source:
+          type: string
+          const: /warehouse/workforce-management
+          x-parser-schema-id: <anonymous-schema-196>
+        type:
+          type: string
+          const: com.warehouse.wes.workforce-management.associate.AssociateShiftEnded
+          x-parser-schema-id: <anonymous-schema-197>
+        subject:
+          type: string
+          minLength: 1
+          description: The associate id; also the Kafka message key.
+          x-parser-schema-id: <anonymous-schema-198>
+        time:
+          type: string
+          format: date-time
+          description: When the roster entry was closed; the instant the adherence judges.
+          x-parser-schema-id: <anonymous-schema-199>
+        dataschema:
+          type: string
+          const: urn:warehouse:workforce-management:events:AssociateShiftEnded:v1
+          x-parser-schema-id: <anonymous-schema-200>
+        data:
+          type: object
+          description: The fields of the fact this service reads.
+          required:
+            - associate_id
+          properties:
+            associate_id:
+              type: string
+              description: The associate; must equal the subject.
+              x-parser-schema-id: <anonymous-schema-201>
+            site_code:
+              type: string
+              description: The canonical site the associate works at. OMITTED when unknown.
+              x-parser-schema-id: <anonymous-schema-202>
+          x-parser-schema-id: AssociateShiftEndedData
+      x-parser-schema-id: AssociateShiftEndedEvent
+    AssociateShiftEndedData:
+      type: object
+      description: The fields of the fact this service reads.
+      required:
+        - associate_id
+      properties:
+        associate_id:
+          type: string
+          description: The associate; must equal the subject.
+          x-parser-schema-id: <anonymous-schema-201>
+        site_code:
+          type: string
+          description: The canonical site the associate works at. OMITTED when unknown.
+          x-parser-schema-id: <anonymous-schema-202>
+      x-parser-schema-id: AssociateShiftEndedData
+    ScheduleAdherenceMissedData:
+      type: object
+      description: >-
+        An assignment of a published roster whose associate came late or did not
+        come. Keep the highest `version` per (`scheduled_shift_id`,
+        `associate_id`). The associate is an opaque id: no name, wage, cost or
+        score.
+      required:
+        - site
+        - scheduled_shift_id
+        - associate_id
+        - outcome
+        - scheduled_start
+        - minutes_late
+        - version
+        - occurred_at
+      properties:
+        site:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The site code (1 to 64 bytes) of the schedule.
+          x-parser-schema-id: <anonymous-schema-160>
+        scheduled_shift_id:
+          type: string
+          pattern: >-
+            ^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$
+          description: The scheduled shift (a canonical lower-case version 7 UUID).
+          x-parser-schema-id: <anonymous-schema-161>
+        associate_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The associate, an opaque id.
+          x-parser-schema-id: <anonymous-schema-162>
+        outcome:
+          type: string
+          enum:
+            - late
+            - no_show
+          description: What the row entered.
+          x-parser-schema-id: <anonymous-schema-163>
+        scheduled_start:
+          type: string
+          format: date-time
+          description: The start of the shift window (UTC).
+          x-parser-schema-id: <anonymous-schema-164>
+        minutes_late:
+          type: integer
+          minimum: 0
+          description: >-
+            Whole minutes between the scheduled start and the first start seen;
+            0 for a no show.
+          x-parser-schema-id: <anonymous-schema-165>
+        version:
+          type: integer
+          minimum: 1
+          description: >-
+            The version of the adherence row; it moves by one on every change of
+            what the row says.
+          x-parser-schema-id: <anonymous-schema-166>
+        occurred_at:
+          type: string
+          format: date-time
+          description: When the row was judged (UTC).
+          x-parser-schema-id: <anonymous-schema-167>
+      x-parser-schema-id: ScheduleAdherenceMissedData
+    ScheduleAdherenceMissedEvent:
+      type: object
+      description: The CloudEvents 1.0 envelope of ScheduleAdherenceMissed.
+      required:
+        - specversion
+        - id
+        - source
+        - type
+        - subject
+        - time
+        - datacontenttype
+        - dataschema
+        - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+          x-parser-schema-id: <anonymous-schema-152>
+        id:
+          type: string
+          minLength: 1
+          description: >-
+            CloudEvents id (UUID version 4), minted once for the occurrence and
+            stored with the outbox row: a relay retry republishes the same id.
+            Consumers dedupe on it.
+          x-parser-schema-id: <anonymous-schema-153>
+        source:
+          type: string
+          const: /warehouse/workforce-scheduling
+          x-parser-schema-id: <anonymous-schema-154>
+        type:
+          type: string
+          const: >-
+            com.warehouse.wms.workforce-scheduling.adherence.ScheduleAdherenceMissed
+          x-parser-schema-id: <anonymous-schema-155>
+        subject:
+          type: string
+          minLength: 1
+          description: >-
+            The adherence key, site/scheduled_shift_id/associate_id; also the
+            Kafka message key.
+          x-parser-schema-id: <anonymous-schema-156>
+        time:
+          type: string
+          format: date-time
+          description: When the domain event occurred (UTC).
+          x-parser-schema-id: <anonymous-schema-157>
+        datacontenttype:
+          type: string
+          const: application/json
+          x-parser-schema-id: <anonymous-schema-158>
+        dataschema:
+          type: string
+          const: urn:warehouse:workforce-scheduling:events:ScheduleAdherenceMissed:v1
+          x-parser-schema-id: <anonymous-schema-159>
+        data:
+          type: object
+          description: >-
+            An assignment of a published roster whose associate came late or did
+            not come. Keep the highest `version` per (`scheduled_shift_id`,
+            `associate_id`). The associate is an opaque id: no name, wage, cost
+            or score.
+          required:
+            - site
+            - scheduled_shift_id
+            - associate_id
+            - outcome
+            - scheduled_start
+            - minutes_late
+            - version
+            - occurred_at
+          properties:
+            site:
+              type: string
+              minLength: 1
+              maxLength: 64
+              description: The site code (1 to 64 bytes) of the schedule.
+              x-parser-schema-id: <anonymous-schema-160>
+            scheduled_shift_id:
+              type: string
+              pattern: >-
+                ^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$
+              description: The scheduled shift (a canonical lower-case version 7 UUID).
+              x-parser-schema-id: <anonymous-schema-161>
+            associate_id:
+              type: string
+              minLength: 1
+              maxLength: 64
+              description: The associate, an opaque id.
+              x-parser-schema-id: <anonymous-schema-162>
+            outcome:
+              type: string
+              enum:
+                - late
+                - no_show
+              description: What the row entered.
+              x-parser-schema-id: <anonymous-schema-163>
+            scheduled_start:
+              type: string
+              format: date-time
+              description: The start of the shift window (UTC).
+              x-parser-schema-id: <anonymous-schema-164>
+            minutes_late:
+              type: integer
+              minimum: 0
+              description: >-
+                Whole minutes between the scheduled start and the first start
+                seen; 0 for a no show.
+              x-parser-schema-id: <anonymous-schema-165>
+            version:
+              type: integer
+              minimum: 1
+              description: >-
+                The version of the adherence row; it moves by one on every
+                change of what the row says.
+              x-parser-schema-id: <anonymous-schema-166>
+            occurred_at:
+              type: string
+              format: date-time
+              description: When the row was judged (UTC).
+              x-parser-schema-id: <anonymous-schema-167>
+          x-parser-schema-id: ScheduleAdherenceMissedData
+      x-parser-schema-id: ScheduleAdherenceMissedEvent
     EventHeaders:
       type: object
       description: >-
