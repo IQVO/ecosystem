@@ -1,7 +1,7 @@
 asyncapi: 2.6.0
 info:
   title: product-master Domain Events
-  version: 1.1.0
+  version: 1.3.0
   contact:
     name: product-master maintainers
     url: https://github.com/IQVO/product-master
@@ -18,7 +18,7 @@ info:
     ADR 0002, ADR 0011).
 
 
-    **Published.** The `Product` aggregate raises eight events, published to
+    **Published.** The `Product` aggregate raises ten events, published to
 
     `warehouse.product-master.events` through a **transactional outbox**: the
 
@@ -55,6 +55,30 @@ info:
     in-flight ASN from your local copy, which must keep retired levels.
 
     Dates and timestamps are RFC 3339 UTC.
+
+
+    **Stacking (ADR 0019).** `ProductStackingDeclared` carries how an active
+
+    `INNER` or `CASE` level may be placed and how much it may carry. It is
+
+    additive and integration-only. It applies to the level's active GTIN:
+
+    drop it when that level receives `ProductPackLevelRetired`. A level with
+
+    no declaration has none of these events; consumers apply their own
+
+    conservative default.
+
+
+    **Shelf life (ADR 0020).** `ProductShelfLifeDeclared` carries the whole
+
+    shelf-life rule of the product every time it changes. It is additive and
+
+    integration-only. A product that never declared a rule has none of these
+
+    events; treat it like a declared `NONE`, as undated. This context holds no
+
+    stock and no dates: enforcing the minimums is the consumers' job.
 
 
     **Local copies, not lookups.** Sibling contexts (inventory-storage,
@@ -131,7 +155,7 @@ channels:
       every message carries the CloudEvents content-type header (plus the
       optional W3C `traceparent` of the writing request). Dispatch on the
       full `type`, ignore unknown types, dedupe on `id`, apply by `version`.
-    x-eventcatalog-channel-version: 1.1.0
+    x-eventcatalog-channel-version: 1.3.0
     publish:
       operationId: receiveProductEvents
       summary: Receive Product events.
@@ -1441,6 +1465,294 @@ channels:
                     device_id: CUBISCAN-03
                     version: 5
             messageId: product-master-ProductPackLevelMeasured
+          - x-no-consumer-reason: >-
+              New fact (ADR 0019); outbound-shipping is the intended consumer
+              (EP-17)
+            name: ProductStackingDeclared
+            title: Product stacking declared
+            summary: >-
+              Stackability and orientation of an INNER or CASE pack level were
+              set or changed.
+            description: >
+              `type` =
+              `com.warehouse.wms.product-master.product.ProductStackingDeclared`;
+
+              subject and key = the SKU. Full-state replacement for `(sku,
+              level)`
+
+              (ADR 0019). It belongs to the level's active definition: a
+
+              `ProductPackLevelRetired` for the level ends it (also when the
+              reason
+
+              is `superseded`).
+            contentType: application/cloudevents+json
+            tags:
+              - name: product
+            payload:
+              allOf:
+                - type: object
+                  required:
+                    - specversion
+                    - id
+                    - source
+                    - type
+                    - subject
+                    - time
+                    - datacontenttype
+                    - dataschema
+                    - data
+                  properties:
+                    specversion:
+                      type: string
+                      const: '1.0'
+                      x-parser-schema-id: <anonymous-schema-1>
+                    id:
+                      type: string
+                      format: uuid
+                      x-parser-schema-id: <anonymous-schema-2>
+                    source:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-3>
+                    type:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-4>
+                    subject:
+                      type: string
+                      description: The SKU.
+                      x-parser-schema-id: <anonymous-schema-5>
+                    time:
+                      type: string
+                      format: date-time
+                      x-parser-schema-id: <anonymous-schema-6>
+                    datacontenttype:
+                      type: string
+                      const: application/json
+                      x-parser-schema-id: <anonymous-schema-7>
+                    dataschema:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-8>
+                  x-parser-schema-id: CloudEventEnvelope
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      required:
+                        - sku
+                        - level
+                        - orientation
+                        - max_load_on_top_g
+                        - version
+                      properties:
+                        sku:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-68>
+                        level:
+                          type: string
+                          enum:
+                            - INNER
+                            - CASE
+                          x-parser-schema-id: <anonymous-schema-69>
+                        orientation:
+                          type: string
+                          enum:
+                            - ANY
+                            - UPRIGHT
+                          x-parser-schema-id: <anonymous-schema-70>
+                        max_load_on_top_g:
+                          type: integer
+                          minimum: 0
+                          maximum: 100000000
+                          description: >-
+                            Weight the pack may carry, in grams. 0 means nothing
+                            on top.
+                          x-parser-schema-id: <anonymous-schema-71>
+                        version:
+                          type: integer
+                          minimum: 1
+                          x-parser-schema-id: <anonymous-schema-72>
+                      x-parser-schema-id: <anonymous-schema-67>
+                  x-parser-schema-id: <anonymous-schema-66>
+              x-parser-schema-id: ProductStackingDeclaredEvent
+            examples:
+              - name: uprightCase
+                summary: A case of SKU-1 stays upright and carries 20 kg.
+                payload:
+                  specversion: '1.0'
+                  id: c4d5e6f7-a8b9-4c0d-9e1f-2a3b4c5d6e7f
+                  source: /warehouse/product-master
+                  type: >-
+                    com.warehouse.wms.product-master.product.ProductStackingDeclared
+                  subject: SKU-1
+                  time: '2026-10-06T21:05:00Z'
+                  datacontenttype: application/json
+                  dataschema: >-
+                    urn:warehouse:product-master:events:ProductStackingDeclared:v1
+                  data:
+                    sku: SKU-1
+                    level: CASE
+                    orientation: UPRIGHT
+                    max_load_on_top_g: 20000
+                    version: 6
+            messageId: product-master-ProductStackingDeclared
+          - x-no-consumer-reason: >-
+              New fact (ADR 0020); inventory-storage and inbound-receiving are
+              the intended consumers
+            name: ProductShelfLifeDeclared
+            title: Product shelf life declared
+            summary: The shelf-life rule of a product was set or changed.
+            description: >
+              `type` =
+              `com.warehouse.wms.product-master.product.ProductShelfLifeDeclared`;
+
+              subject and key = the SKU. Full-state replacement for the SKU
+
+              (ADR 0020). `date_basis` `NONE` means the product is not
+
+              date-controlled. `total_shelf_life_days` is omitted when not
+              given;
+
+              the two minimums are always present.
+            contentType: application/cloudevents+json
+            tags:
+              - name: product
+            payload:
+              allOf:
+                - type: object
+                  required:
+                    - specversion
+                    - id
+                    - source
+                    - type
+                    - subject
+                    - time
+                    - datacontenttype
+                    - dataschema
+                    - data
+                  properties:
+                    specversion:
+                      type: string
+                      const: '1.0'
+                      x-parser-schema-id: <anonymous-schema-1>
+                    id:
+                      type: string
+                      format: uuid
+                      x-parser-schema-id: <anonymous-schema-2>
+                    source:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-3>
+                    type:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-4>
+                    subject:
+                      type: string
+                      description: The SKU.
+                      x-parser-schema-id: <anonymous-schema-5>
+                    time:
+                      type: string
+                      format: date-time
+                      x-parser-schema-id: <anonymous-schema-6>
+                    datacontenttype:
+                      type: string
+                      const: application/json
+                      x-parser-schema-id: <anonymous-schema-7>
+                    dataschema:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-8>
+                  x-parser-schema-id: CloudEventEnvelope
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      required:
+                        - sku
+                        - date_basis
+                        - min_days_at_receipt
+                        - min_days_at_ship
+                        - version
+                      properties:
+                        sku:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-75>
+                        date_basis:
+                          type: string
+                          enum:
+                            - EXPIRY
+                            - BEST_BEFORE
+                            - NONE
+                          x-parser-schema-id: <anonymous-schema-76>
+                        total_shelf_life_days:
+                          type: integer
+                          minimum: 1
+                          maximum: 36500
+                          description: >-
+                            Days from production to the date. Omitted when not
+                            given and always with NONE.
+                          x-parser-schema-id: <anonymous-schema-77>
+                        min_days_at_receipt:
+                          type: integer
+                          minimum: 0
+                          maximum: 36500
+                          description: >-
+                            Days that must remain when goods arrive. At most
+                            total_shelf_life_days when given.
+                          x-parser-schema-id: <anonymous-schema-78>
+                        min_days_at_ship:
+                          type: integer
+                          minimum: 0
+                          maximum: 36500
+                          description: >-
+                            Days that must remain when goods leave. At most
+                            min_days_at_receipt.
+                          x-parser-schema-id: <anonymous-schema-79>
+                        version:
+                          type: integer
+                          minimum: 1
+                          x-parser-schema-id: <anonymous-schema-80>
+                      x-parser-schema-id: <anonymous-schema-74>
+                  x-parser-schema-id: <anonymous-schema-73>
+              x-parser-schema-id: ProductShelfLifeDeclaredEvent
+            examples:
+              - name: bestBefore
+                summary: SKU-1 needs 180 days at receipt and 30 at ship.
+                payload:
+                  specversion: '1.0'
+                  id: d5e6f7a8-b9c0-4d1e-8f2a-3b4c5d6e7f80
+                  source: /warehouse/product-master
+                  type: >-
+                    com.warehouse.wms.product-master.product.ProductShelfLifeDeclared
+                  subject: SKU-1
+                  time: '2026-10-06T21:06:00Z'
+                  datacontenttype: application/json
+                  dataschema: >-
+                    urn:warehouse:product-master:events:ProductShelfLifeDeclared:v1
+                  data:
+                    sku: SKU-1
+                    date_basis: BEST_BEFORE
+                    total_shelf_life_days: 365
+                    min_days_at_receipt: 180
+                    min_days_at_ship: 30
+                    version: 7
+              - name: notDateControlled
+                summary: SKU-2 is declared as not date-controlled.
+                payload:
+                  specversion: '1.0'
+                  id: e6f7a8b9-c0d1-4e2f-9a3b-4c5d6e7f8091
+                  source: /warehouse/product-master
+                  type: >-
+                    com.warehouse.wms.product-master.product.ProductShelfLifeDeclared
+                  subject: SKU-2
+                  time: '2026-10-06T21:07:00Z'
+                  datacontenttype: application/json
+                  dataschema: >-
+                    urn:warehouse:product-master:events:ProductShelfLifeDeclared:v1
+                  data:
+                    sku: SKU-2
+                    date_basis: NONE
+                    min_days_at_receipt: 0
+                    min_days_at_ship: 0
+                    version: 2
+            messageId: product-master-ProductShelfLifeDeclared
   warehouse.product-master.analytics:
     description: |
       This service's analytics topic (`AnalyticsTopic` in
@@ -1457,7 +1769,7 @@ channels:
       `warehouse.product-master.analytics.dlq` (raw bytes plus `x-dlq-*`
       headers). Not an integration contract: other contexts consume
       `warehouse.product-master.events`.
-    x-eventcatalog-channel-version: 1.1.0
+    x-eventcatalog-channel-version: 1.3.0
     publish:
       operationId: receiveProductAnalyticsEvents
       summary: Receive the Product analytics events.
@@ -3547,6 +3859,285 @@ components:
               device_id: CUBISCAN-03
               version: 5
       messageId: product-master-ProductPackLevelMeasured
+    ProductStackingDeclared:
+      x-no-consumer-reason: New fact (ADR 0019); outbound-shipping is the intended consumer (EP-17)
+      name: ProductStackingDeclared
+      title: Product stacking declared
+      summary: >-
+        Stackability and orientation of an INNER or CASE pack level were set or
+        changed.
+      description: >
+        `type` =
+        `com.warehouse.wms.product-master.product.ProductStackingDeclared`;
+
+        subject and key = the SKU. Full-state replacement for `(sku, level)`
+
+        (ADR 0019). It belongs to the level's active definition: a
+
+        `ProductPackLevelRetired` for the level ends it (also when the reason
+
+        is `superseded`).
+      contentType: application/cloudevents+json
+      tags:
+        - name: product
+      payload:
+        allOf:
+          - type: object
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                format: uuid
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                description: The SKU.
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                x-parser-schema-id: <anonymous-schema-8>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            properties:
+              data:
+                type: object
+                required:
+                  - sku
+                  - level
+                  - orientation
+                  - max_load_on_top_g
+                  - version
+                properties:
+                  sku:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-68>
+                  level:
+                    type: string
+                    enum:
+                      - INNER
+                      - CASE
+                    x-parser-schema-id: <anonymous-schema-69>
+                  orientation:
+                    type: string
+                    enum:
+                      - ANY
+                      - UPRIGHT
+                    x-parser-schema-id: <anonymous-schema-70>
+                  max_load_on_top_g:
+                    type: integer
+                    minimum: 0
+                    maximum: 100000000
+                    description: >-
+                      Weight the pack may carry, in grams. 0 means nothing on
+                      top.
+                    x-parser-schema-id: <anonymous-schema-71>
+                  version:
+                    type: integer
+                    minimum: 1
+                    x-parser-schema-id: <anonymous-schema-72>
+                x-parser-schema-id: <anonymous-schema-67>
+            x-parser-schema-id: <anonymous-schema-66>
+        x-parser-schema-id: ProductStackingDeclaredEvent
+      examples:
+        - name: uprightCase
+          summary: A case of SKU-1 stays upright and carries 20 kg.
+          payload:
+            specversion: '1.0'
+            id: c4d5e6f7-a8b9-4c0d-9e1f-2a3b4c5d6e7f
+            source: /warehouse/product-master
+            type: com.warehouse.wms.product-master.product.ProductStackingDeclared
+            subject: SKU-1
+            time: '2026-10-06T21:05:00Z'
+            datacontenttype: application/json
+            dataschema: urn:warehouse:product-master:events:ProductStackingDeclared:v1
+            data:
+              sku: SKU-1
+              level: CASE
+              orientation: UPRIGHT
+              max_load_on_top_g: 20000
+              version: 6
+      messageId: product-master-ProductStackingDeclared
+    ProductShelfLifeDeclared:
+      x-no-consumer-reason: >-
+        New fact (ADR 0020); inventory-storage and inbound-receiving are the
+        intended consumers
+      name: ProductShelfLifeDeclared
+      title: Product shelf life declared
+      summary: The shelf-life rule of a product was set or changed.
+      description: >
+        `type` =
+        `com.warehouse.wms.product-master.product.ProductShelfLifeDeclared`;
+
+        subject and key = the SKU. Full-state replacement for the SKU
+
+        (ADR 0020). `date_basis` `NONE` means the product is not
+
+        date-controlled. `total_shelf_life_days` is omitted when not given;
+
+        the two minimums are always present.
+      contentType: application/cloudevents+json
+      tags:
+        - name: product
+      payload:
+        allOf:
+          - type: object
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                format: uuid
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                description: The SKU.
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                x-parser-schema-id: <anonymous-schema-8>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            properties:
+              data:
+                type: object
+                required:
+                  - sku
+                  - date_basis
+                  - min_days_at_receipt
+                  - min_days_at_ship
+                  - version
+                properties:
+                  sku:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-75>
+                  date_basis:
+                    type: string
+                    enum:
+                      - EXPIRY
+                      - BEST_BEFORE
+                      - NONE
+                    x-parser-schema-id: <anonymous-schema-76>
+                  total_shelf_life_days:
+                    type: integer
+                    minimum: 1
+                    maximum: 36500
+                    description: >-
+                      Days from production to the date. Omitted when not given
+                      and always with NONE.
+                    x-parser-schema-id: <anonymous-schema-77>
+                  min_days_at_receipt:
+                    type: integer
+                    minimum: 0
+                    maximum: 36500
+                    description: >-
+                      Days that must remain when goods arrive. At most
+                      total_shelf_life_days when given.
+                    x-parser-schema-id: <anonymous-schema-78>
+                  min_days_at_ship:
+                    type: integer
+                    minimum: 0
+                    maximum: 36500
+                    description: >-
+                      Days that must remain when goods leave. At most
+                      min_days_at_receipt.
+                    x-parser-schema-id: <anonymous-schema-79>
+                  version:
+                    type: integer
+                    minimum: 1
+                    x-parser-schema-id: <anonymous-schema-80>
+                x-parser-schema-id: <anonymous-schema-74>
+            x-parser-schema-id: <anonymous-schema-73>
+        x-parser-schema-id: ProductShelfLifeDeclaredEvent
+      examples:
+        - name: bestBefore
+          summary: SKU-1 needs 180 days at receipt and 30 at ship.
+          payload:
+            specversion: '1.0'
+            id: d5e6f7a8-b9c0-4d1e-8f2a-3b4c5d6e7f80
+            source: /warehouse/product-master
+            type: com.warehouse.wms.product-master.product.ProductShelfLifeDeclared
+            subject: SKU-1
+            time: '2026-10-06T21:06:00Z'
+            datacontenttype: application/json
+            dataschema: urn:warehouse:product-master:events:ProductShelfLifeDeclared:v1
+            data:
+              sku: SKU-1
+              date_basis: BEST_BEFORE
+              total_shelf_life_days: 365
+              min_days_at_receipt: 180
+              min_days_at_ship: 30
+              version: 7
+        - name: notDateControlled
+          summary: SKU-2 is declared as not date-controlled.
+          payload:
+            specversion: '1.0'
+            id: e6f7a8b9-c0d1-4e2f-9a3b-4c5d6e7f8091
+            source: /warehouse/product-master
+            type: com.warehouse.wms.product-master.product.ProductShelfLifeDeclared
+            subject: SKU-2
+            time: '2026-10-06T21:07:00Z'
+            datacontenttype: application/json
+            dataschema: urn:warehouse:product-master:events:ProductShelfLifeDeclared:v1
+            data:
+              sku: SKU-2
+              date_basis: NONE
+              min_days_at_receipt: 0
+              min_days_at_ship: 0
+              version: 2
+      messageId: product-master-ProductShelfLifeDeclared
     ProductRegisteredAnalytics:
       name: ProductRegistered
       title: Product registered (analytics)
@@ -5173,6 +5764,185 @@ components:
               x-parser-schema-id: <anonymous-schema-55>
           x-parser-schema-id: <anonymous-schema-54>
       x-parser-schema-id: ProductPackLevelRetiredEvent
+    ProductStackingDeclaredEvent:
+      allOf:
+        - type: object
+          required:
+            - specversion
+            - id
+            - source
+            - type
+            - subject
+            - time
+            - datacontenttype
+            - dataschema
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-1>
+            id:
+              type: string
+              format: uuid
+              x-parser-schema-id: <anonymous-schema-2>
+            source:
+              type: string
+              x-parser-schema-id: <anonymous-schema-3>
+            type:
+              type: string
+              x-parser-schema-id: <anonymous-schema-4>
+            subject:
+              type: string
+              description: The SKU.
+              x-parser-schema-id: <anonymous-schema-5>
+            time:
+              type: string
+              format: date-time
+              x-parser-schema-id: <anonymous-schema-6>
+            datacontenttype:
+              type: string
+              const: application/json
+              x-parser-schema-id: <anonymous-schema-7>
+            dataschema:
+              type: string
+              x-parser-schema-id: <anonymous-schema-8>
+          x-parser-schema-id: CloudEventEnvelope
+        - type: object
+          properties:
+            data:
+              type: object
+              required:
+                - sku
+                - level
+                - orientation
+                - max_load_on_top_g
+                - version
+              properties:
+                sku:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-68>
+                level:
+                  type: string
+                  enum:
+                    - INNER
+                    - CASE
+                  x-parser-schema-id: <anonymous-schema-69>
+                orientation:
+                  type: string
+                  enum:
+                    - ANY
+                    - UPRIGHT
+                  x-parser-schema-id: <anonymous-schema-70>
+                max_load_on_top_g:
+                  type: integer
+                  minimum: 0
+                  maximum: 100000000
+                  description: Weight the pack may carry, in grams. 0 means nothing on top.
+                  x-parser-schema-id: <anonymous-schema-71>
+                version:
+                  type: integer
+                  minimum: 1
+                  x-parser-schema-id: <anonymous-schema-72>
+              x-parser-schema-id: <anonymous-schema-67>
+          x-parser-schema-id: <anonymous-schema-66>
+      x-parser-schema-id: ProductStackingDeclaredEvent
+    ProductShelfLifeDeclaredEvent:
+      allOf:
+        - type: object
+          required:
+            - specversion
+            - id
+            - source
+            - type
+            - subject
+            - time
+            - datacontenttype
+            - dataschema
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-1>
+            id:
+              type: string
+              format: uuid
+              x-parser-schema-id: <anonymous-schema-2>
+            source:
+              type: string
+              x-parser-schema-id: <anonymous-schema-3>
+            type:
+              type: string
+              x-parser-schema-id: <anonymous-schema-4>
+            subject:
+              type: string
+              description: The SKU.
+              x-parser-schema-id: <anonymous-schema-5>
+            time:
+              type: string
+              format: date-time
+              x-parser-schema-id: <anonymous-schema-6>
+            datacontenttype:
+              type: string
+              const: application/json
+              x-parser-schema-id: <anonymous-schema-7>
+            dataschema:
+              type: string
+              x-parser-schema-id: <anonymous-schema-8>
+          x-parser-schema-id: CloudEventEnvelope
+        - type: object
+          properties:
+            data:
+              type: object
+              required:
+                - sku
+                - date_basis
+                - min_days_at_receipt
+                - min_days_at_ship
+                - version
+              properties:
+                sku:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-75>
+                date_basis:
+                  type: string
+                  enum:
+                    - EXPIRY
+                    - BEST_BEFORE
+                    - NONE
+                  x-parser-schema-id: <anonymous-schema-76>
+                total_shelf_life_days:
+                  type: integer
+                  minimum: 1
+                  maximum: 36500
+                  description: >-
+                    Days from production to the date. Omitted when not given and
+                    always with NONE.
+                  x-parser-schema-id: <anonymous-schema-77>
+                min_days_at_receipt:
+                  type: integer
+                  minimum: 0
+                  maximum: 36500
+                  description: >-
+                    Days that must remain when goods arrive. At most
+                    total_shelf_life_days when given.
+                  x-parser-schema-id: <anonymous-schema-78>
+                min_days_at_ship:
+                  type: integer
+                  minimum: 0
+                  maximum: 36500
+                  description: >-
+                    Days that must remain when goods leave. At most
+                    min_days_at_receipt.
+                  x-parser-schema-id: <anonymous-schema-79>
+                version:
+                  type: integer
+                  minimum: 1
+                  x-parser-schema-id: <anonymous-schema-80>
+              x-parser-schema-id: <anonymous-schema-74>
+          x-parser-schema-id: <anonymous-schema-73>
+      x-parser-schema-id: ProductShelfLifeDeclaredEvent
     ProductPackLevelMeasuredEvent:
       allOf:
         - type: object

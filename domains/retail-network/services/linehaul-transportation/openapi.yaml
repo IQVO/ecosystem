@@ -15,7 +15,237 @@ tags:
     description: Scheduled trips on lanes with cutoff and package capacity (aggregate Departure).
   - name: Loads
     description: Packages consolidated onto one departure at its origin node (aggregate Load).
+  - name: Sort plans
+    description: Which departure serves which delivery station at a sortation center (aggregate SortPlan).
+  - name: Containers
+    description: Bags, cages and pallets of packages for one delivery station (aggregate Container).
 paths:
+  /sort-plans/{nodeId}/{date}:
+    put:
+      tags:
+        - Sort plans
+      operationId: publishSortPlan
+      summary: Publish or replace the sort plan of a sortation center for a date (PublishSortPlan)
+      description: Replaces the whole plan (201 on creation, 200 afterwards) and publishes SortPlanPublished. The same entries again change nothing and publish nothing. An empty entries array clears the plan. The node must be a SORTATION_CENTER (node-not-sortation-center). Every departure must leave that node (departure-not-at-node), be SCHEDULED (departure-closed), be LINEHAUL or AIR and depart on the date in the node's time zone (validation-failed). A station appears once (validation-failed). Departures can be cancelled later, so republish then; GET shows the state of each.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishSortPlanRequest'
+      responses:
+        '200':
+          description: Plan replaced, or unchanged.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SortPlan'
+        '201':
+          description: Plan published.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SortPlan'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      parameters:
+        - $ref: '#/components/parameters/SortNodeId'
+        - $ref: '#/components/parameters/SortDate'
+    get:
+      tags:
+        - Sort plans
+      operationId: getSortPlan
+      summary: Get the sort plan of a node and date
+      description: Returns the plan with the current state of each of its departures.
+      responses:
+        '200':
+          description: The sort plan.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SortPlan'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      parameters:
+        - $ref: '#/components/parameters/SortNodeId'
+        - $ref: '#/components/parameters/SortDate'
+  /containers:
+    post:
+      tags:
+        - Containers
+      operationId: openContainer
+      summary: Open a container for a delivery station (OpenContainer)
+      description: Opens an empty container at a sortation center. The node's sort plan of today, in the node's time zone, must have an entry for the station (no-sort-plan-entry). Raises no event.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OpenContainerRequest'
+      responses:
+        '201':
+          description: Container opened.
+          headers:
+            Idempotency-Replayed:
+              $ref: '#/components/headers/IdempotencyReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Container'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /containers/{containerId}:
+    get:
+      tags:
+        - Containers
+      operationId: getContainer
+      summary: Get a container and its manifest
+      description: Returns the container with its tracking numbers.
+      parameters:
+        - $ref: '#/components/parameters/ContainerId'
+      responses:
+        '200':
+          description: The container.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Container'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /containers/{containerId}/packages:
+    post:
+      tags:
+        - Containers
+      operationId: addPackageToContainer
+      summary: Scan a package into an open container (AddPackageToContainer)
+      description: 'Scanning a package already in this container changes nothing. A package of unknown destination is accepted. A package whose delivery station is not the container''s is refused with package-misrouted: it is not added and the misroute is recorded (PackageMisrouted). Also refused with package-already-contained (another OPEN or CLOSED container), package-already-loaded (an OPEN or CLOSED load) and illegal-transition (container not OPEN).'
+      parameters:
+        - $ref: '#/components/parameters/ContainerId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddPackageRequest'
+      responses:
+        '200':
+          description: Package added (or already in this container).
+          headers:
+            Idempotency-Replayed:
+              $ref: '#/components/headers/IdempotencyReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Container'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /containers/{containerId}/closures:
+    post:
+      tags:
+        - Containers
+      operationId: closeContainer
+      summary: Close a container with its manifest (CloseContainer)
+      description: Moves OPEN to CLOSED and publishes ContainerClosed. An empty container is refused (container-empty). Closing a CLOSED container returns it.
+      parameters:
+        - $ref: '#/components/parameters/ContainerId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Container closed (or already closed).
+          headers:
+            Idempotency-Replayed:
+              $ref: '#/components/headers/IdempotencyReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Container'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /loads/{loadId}/containers:
+    post:
+      tags:
+        - Loads
+      operationId: loadContainer
+      summary: Load a closed container whole onto a load (LoadContainer)
+      description: Adds every package of a CLOSED container to an OPEN load, or none, and publishes ContainerLoaded. On a LINEHAUL or AIR departure all of them are booked at once. The container must be at the load's origin, and its station must be the load's destination or be mapped to the load's departure by the origin's sort plan of the departure's local date (container-destination-mismatch). A container already on the load changes nothing.
+      parameters:
+        - $ref: '#/components/parameters/LoadId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoadContainerRequest'
+      responses:
+        '200':
+          description: Container loaded (or already on this load).
+          headers:
+            Idempotency-Replayed:
+              $ref: '#/components/headers/IdempotencyReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Load'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /lane-schedules:
     post:
       tags:
@@ -276,7 +506,7 @@ paths:
         - Loads
       operationId: addPackageToLoad
       summary: Add a package to an open load (AddPackage)
-      description: 'Refused with 409 package-already-loaded (ErrPackageAlreadyLoaded) if the tracking number is on another OPEN or CLOSED load, and with 409 load-over-capacity (ErrLoadOverCapacity) if the load would exceed its capacity snapshot. On a LINEHAUL or AIR departure the package is also booked on the departure (gap G15): 409 departure-full or departure-closed when it cannot be. On a PICKUP departure the booking was made at FulfillmentLocked and booked does not change. Adding a tracking number that is already on this load changes nothing.'
+      description: 'Refused with 409 package-already-loaded (ErrPackageAlreadyLoaded) if the tracking number is on another OPEN or CLOSED load, and with 409 load-over-capacity (ErrLoadOverCapacity) if the load would exceed its capacity snapshot. On a LINEHAUL or AIR departure the package is also booked on the departure (gap G15): 409 departure-full or departure-closed when it cannot be. On a PICKUP departure the booking was made at FulfillmentLocked and booked does not change. Adding a tracking number that is already on this load changes nothing. Where the origin node has a sort plan of the departure''s local date that maps the package''s delivery station to another departure, and the load does not end at that station, the answer is 409 package-misrouted: the package is not added and the misroute is recorded (PackageMisrouted). A package of unknown destination is not checked.'
       parameters:
         - $ref: '#/components/parameters/LoadId'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -410,7 +640,7 @@ components:
       name: Idempotency-Key
       in: header
       required: true
-      description: 'Client-generated key (1 to 128 printable ASCII characters), one per logical submit. A repeat of the same request (method, path, body) with the same key within 24 hours returns the first response (status and body, header Idempotency-Replayed: true) when that response is final for the request: a 2xx, or a refusal that is a function of the request alone. A refusal that depends on state another request can change is not stored and the key is released, so a retry under the same key runs again (with another body it is a new request). These problem types are not stored and release the key: concurrent-update, departure-closed, departure-full, illegal-transition, lane-closed, not-found, package-already-loaded. A server failure (5xx) is never stored. While a key holds a stored answer, the same key with another request is 409 idempotency-key-reused.'
+      description: 'Client-generated key (1 to 128 printable ASCII characters), one per logical submit. A repeat of the same request (method, path, body) with the same key within 24 hours returns the first response (status and body, header Idempotency-Replayed: true) when that response is final for the request: a 2xx, or a refusal that is a function of the request alone, or package-misrouted, whose misroute record is committed with it. Any other refusal that depends on state another request can change is not stored and the key is released, so a retry under the same key runs again (with another body it is a new request). These problem types are not stored and release the key: concurrent-update, container-destination-mismatch, container-empty, departure-closed, departure-full, departure-not-at-node, illegal-transition, lane-closed, no-sort-plan-entry, node-not-sortation-center, not-found, package-already-contained, package-already-loaded. A server failure (5xx) is never stored. While a key holds a stored answer, the same key with another request is 409 idempotency-key-reused.'
       schema:
         type: string
         minLength: 1
@@ -432,6 +662,21 @@ components:
       description: Opaque cursor taken from nextCursor of the previous page.
       schema:
         type: string
+    SortNodeId:
+      name: nodeId
+      in: path
+      required: true
+      description: Sortation center node id (owned by node-topology).
+      schema:
+        type: string
+    SortDate:
+      name: date
+      in: path
+      required: true
+      description: Local date at the node.
+      schema:
+        type: string
+        format: date
     LaneId:
       name: laneId
       in: path
@@ -444,6 +689,13 @@ components:
       in: path
       required: true
       description: Departure id.
+      schema:
+        type: string
+    ContainerId:
+      name: containerId
+      in: path
+      required: true
+      description: Container id.
       schema:
         type: string
     LoadId:
@@ -486,13 +738,13 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     Conflict:
-      description: 'State or capacity conflict, or Idempotency-Key reuse. Types: idempotency-key-reused (the key was already used with a different request), departure-full (ErrDepartureFull), departure-closed (ErrDepartureClosed), lane-closed (ErrLaneClosed), package-already-loaded (ErrPackageAlreadyLoaded), load-over-capacity (ErrLoadOverCapacity), load-already-exists (ErrLoadAlreadyExists), illegal-transition and concurrent-update.'
+      description: 'State or capacity conflict, or Idempotency-Key reuse. Types: idempotency-key-reused (the key was already used with a different request), departure-full (ErrDepartureFull), departure-closed (ErrDepartureClosed), lane-closed (ErrLaneClosed), package-already-loaded (ErrPackageAlreadyLoaded), load-over-capacity (ErrLoadOverCapacity), load-already-exists (ErrLoadAlreadyExists), no-sort-plan-entry, package-already-contained, container-empty, container-destination-mismatch, package-misrouted, illegal-transition and concurrent-update.'
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
     Unprocessable:
-      description: 'Validation failure. Types: overlapping-slots (ErrOverlappingSlots), invalid-departure-times (ErrInvalidDepartureTimes) and validation-failed. An empty request body is decoded as all-zero values and fails here (validation-failed), not as a 400.'
+      description: 'Validation failure. Types: overlapping-slots (ErrOverlappingSlots), invalid-departure-times (ErrInvalidDepartureTimes), node-not-sortation-center, departure-not-at-node and validation-failed. An empty request body is decoded as all-zero values and fails here (validation-failed), not as a 400.'
       content:
         application/problem+json:
           schema:
@@ -702,6 +954,129 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/LaneScheduleSlot'
+    SortPlanEntryInput:
+      type: object
+      required:
+        - destinationStationNodeId
+        - departureId
+        - sortPosition
+      properties:
+        destinationStationNodeId:
+          type: string
+        departureId:
+          type: string
+        sortPosition:
+          type: string
+          minLength: 1
+          maxLength: 32
+          description: Chute or lane label, trimmed, without control characters.
+    PublishSortPlanRequest:
+      type: object
+      required:
+        - entries
+      properties:
+        entries:
+          type: array
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/SortPlanEntryInput'
+    SortPlan:
+      type: object
+      required:
+        - nodeId
+        - date
+        - revision
+        - entries
+      properties:
+        nodeId:
+          type: string
+        date:
+          type: string
+          format: date
+        revision:
+          type: integer
+          minimum: 1
+        entries:
+          type: array
+          items:
+            type: object
+            required:
+              - destinationStationNodeId
+              - departureId
+              - sortPosition
+              - departureState
+            properties:
+              destinationStationNodeId:
+                type: string
+              departureId:
+                type: string
+              sortPosition:
+                type: string
+              departureState:
+                $ref: '#/components/schemas/DepartureState'
+    OpenContainerRequest:
+      type: object
+      required:
+        - nodeId
+        - kind
+        - destinationStationNodeId
+      properties:
+        nodeId:
+          type: string
+          description: Sortation center node id.
+        kind:
+          $ref: '#/components/schemas/ContainerKind'
+        destinationStationNodeId:
+          type: string
+    ContainerKind:
+      type: string
+      enum:
+        - BAG
+        - CAGE
+        - PALLET
+    Container:
+      type: object
+      required:
+        - containerId
+        - nodeId
+        - kind
+        - destinationStationNodeId
+        - packageCount
+        - trackingNumbers
+        - state
+      properties:
+        containerId:
+          type: string
+        nodeId:
+          type: string
+        kind:
+          $ref: '#/components/schemas/ContainerKind'
+        destinationStationNodeId:
+          type: string
+        packageCount:
+          type: integer
+          minimum: 0
+        trackingNumbers:
+          type: array
+          items:
+            type: string
+        state:
+          type: string
+          enum:
+            - OPEN
+            - CLOSED
+            - LOADED
+        closedAt:
+          type: string
+          format: date-time
+          description: Present once the container was closed.
+    LoadContainerRequest:
+      type: object
+      required:
+        - containerId
+      properties:
+        containerId:
+          type: string
     OpenLoadRequest:
       type: object
       required:
@@ -751,6 +1126,11 @@ components:
           minimum: 0
         trackingNumbers:
           type: array
+          items:
+            type: string
+        containerIds:
+          type: array
+          description: Containers loaded whole onto this load; absent when there is none.
           items:
             type: string
         state:

@@ -16,7 +16,7 @@ info:
     (ADR 0001, ADR 0002).
 
 
-    **Published.** The `ReplenishmentRequest` aggregate raises three events,
+    **Published.** The `ReplenishmentRequest` aggregate raises four events,
 
     published to `warehouse.pick-face-replenishment.events` through a
 
@@ -32,8 +32,13 @@ info:
 
     turns into `REPLENISH` work; `ReplenishmentCompleted` and
 
-    `ReplenishmentCancelled` close the request. The same three types are
-    mirrored
+    `ReplenishmentCancelled` close the request.
+
+    `ReplenishmentPriorityRaised` (ADR 0019, integration topic only, published
+
+    only with `REPLENISHMENT_ESCALATION=on`) raises an open request to `URGENT`.
+
+    The other three types are mirrored
 
     on `warehouse.pick-face-replenishment.analytics` (dataschema
 
@@ -140,7 +145,9 @@ channels:
 
         `ReplenishmentRequested` is the only one that asks the floor to do
 
-        something; the other two are the request's final states.
+        something; `ReplenishmentPriorityRaised` raises the urgency of an open
+
+        one; the other two are the request's final states.
       tags:
         - name: replenishment
       message:
@@ -297,6 +304,119 @@ channels:
                     policy_max: 60
                     requested_at: '2026-10-17T09:30:00Z'
             messageId: pick-face-replenishment-ReplenishmentRequested
+          - name: ReplenishmentPriorityRaised
+            title: Replenishment priority raised
+            summary: >-
+              The pick face of an open request emptied; the request is now
+              URGENT.
+            description: >
+              `type` =
+              `com.warehouse.wms.pick-face-replenishment.replenishment.ReplenishmentPriorityRaised`;
+
+              subject and key = the request id, so it follows its
+
+              `ReplenishmentRequested` on the same partition. Published at most
+              once per
+
+              request, on the integration topic only, and only with
+
+              `REPLENISHMENT_ESCALATION=on` (ADR 0019).
+            contentType: application/cloudevents+json
+            tags:
+              - name: replenishment
+            payload:
+              allOf:
+                - type: object
+                  required:
+                    - specversion
+                    - id
+                    - source
+                    - type
+                    - subject
+                    - time
+                    - datacontenttype
+                    - dataschema
+                    - data
+                  properties:
+                    specversion:
+                      type: string
+                      const: '1.0'
+                      x-parser-schema-id: <anonymous-schema-1>
+                    id:
+                      type: string
+                      format: uuid
+                      x-parser-schema-id: <anonymous-schema-2>
+                    source:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-3>
+                    type:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-4>
+                    subject:
+                      type: string
+                      description: >-
+                        The aggregate instance id (the request id for request
+                        events).
+                      x-parser-schema-id: <anonymous-schema-5>
+                    time:
+                      type: string
+                      format: date-time
+                      x-parser-schema-id: <anonymous-schema-6>
+                    datacontenttype:
+                      type: string
+                      const: application/json
+                      x-parser-schema-id: <anonymous-schema-7>
+                    dataschema:
+                      type: string
+                      x-parser-schema-id: <anonymous-schema-8>
+                  x-parser-schema-id: CloudEventEnvelope
+                - type: object
+                  properties:
+                    data:
+                      type: object
+                      required:
+                        - request_id
+                        - site_id
+                        - sku
+                        - priority
+                      properties:
+                        request_id:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-23>
+                        site_id:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-24>
+                        sku:
+                          type: string
+                          x-parser-schema-id: <anonymous-schema-25>
+                        priority:
+                          type: string
+                          enum:
+                            - URGENT
+                          x-parser-schema-id: <anonymous-schema-26>
+                      x-parser-schema-id: <anonymous-schema-22>
+                  x-parser-schema-id: <anonymous-schema-21>
+              x-parser-schema-id: ReplenishmentPriorityRaisedEvent
+            examples:
+              - name: priorityRaised
+                summary: The face emptied while its request was still open.
+                payload:
+                  specversion: '1.0'
+                  id: 7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d
+                  source: /warehouse/pick-face-replenishment
+                  type: >-
+                    com.warehouse.wms.pick-face-replenishment.replenishment.ReplenishmentPriorityRaised
+                  subject: repl-3b0e8d2a-7c41-4f6a-9d15-2a8b6c4e1f07
+                  time: '2026-10-17T09:45:00Z'
+                  datacontenttype: application/json
+                  dataschema: >-
+                    urn:warehouse:pick-face-replenishment:events:ReplenishmentPriorityRaised:v1
+                  data:
+                    request_id: repl-3b0e8d2a-7c41-4f6a-9d15-2a8b6c4e1f07
+                    site_id: WH1
+                    sku: SKU-1
+                    priority: URGENT
+            messageId: pick-face-replenishment-ReplenishmentPriorityRaised
           - x-no-consumer-reason: >-
               ledger mirror of inventory-storage's StockRelocated; consumed on
               demand
@@ -376,30 +496,30 @@ channels:
                       properties:
                         request_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-23>
+                          x-parser-schema-id: <anonymous-schema-29>
                         site_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-24>
+                          x-parser-schema-id: <anonymous-schema-30>
                         sku:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-25>
+                          x-parser-schema-id: <anonymous-schema-31>
                         forward_bin:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-26>
+                          x-parser-schema-id: <anonymous-schema-32>
                         source_bin:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-27>
+                          x-parser-schema-id: <anonymous-schema-33>
                         quantity:
                           type: integer
                           minimum: 1
                           description: What StockRelocated moved.
-                          x-parser-schema-id: <anonymous-schema-28>
+                          x-parser-schema-id: <anonymous-schema-34>
                         completed_at:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-29>
-                      x-parser-schema-id: <anonymous-schema-22>
-                  x-parser-schema-id: <anonymous-schema-21>
+                          x-parser-schema-id: <anonymous-schema-35>
+                      x-parser-schema-id: <anonymous-schema-28>
+                  x-parser-schema-id: <anonymous-schema-27>
               x-parser-schema-id: ReplenishmentCompletedEvent
             examples:
               - name: completed
@@ -502,26 +622,26 @@ channels:
                       properties:
                         request_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-32>
+                          x-parser-schema-id: <anonymous-schema-38>
                         site_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-33>
+                          x-parser-schema-id: <anonymous-schema-39>
                         sku:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-34>
+                          x-parser-schema-id: <anonymous-schema-40>
                         reason:
                           type: string
                           enum:
                             - OPERATOR
                             - ASSIGNMENT_CHANGED
                             - POLICY_REMOVED
-                          x-parser-schema-id: <anonymous-schema-35>
+                          x-parser-schema-id: <anonymous-schema-41>
                         cancelled_at:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-36>
-                      x-parser-schema-id: <anonymous-schema-31>
-                  x-parser-schema-id: <anonymous-schema-30>
+                          x-parser-schema-id: <anonymous-schema-42>
+                      x-parser-schema-id: <anonymous-schema-37>
+                  x-parser-schema-id: <anonymous-schema-36>
               x-parser-schema-id: ReplenishmentCancelledEvent
             examples:
               - name: cancelled
@@ -552,7 +672,8 @@ channels:
 
       transactional outbox as the integration topic: every request event
 
-      appears here too, under the SAME CloudEvents id and `type`, with only the
+      except `ReplenishmentPriorityRaised` (ADR 0019) appears here too, under
+      the SAME CloudEvents id and `type`, with only the
 
       `dataschema` stream segment different
 
@@ -801,30 +922,30 @@ channels:
                       properties:
                         request_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-23>
+                          x-parser-schema-id: <anonymous-schema-29>
                         site_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-24>
+                          x-parser-schema-id: <anonymous-schema-30>
                         sku:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-25>
+                          x-parser-schema-id: <anonymous-schema-31>
                         forward_bin:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-26>
+                          x-parser-schema-id: <anonymous-schema-32>
                         source_bin:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-27>
+                          x-parser-schema-id: <anonymous-schema-33>
                         quantity:
                           type: integer
                           minimum: 1
                           description: What StockRelocated moved.
-                          x-parser-schema-id: <anonymous-schema-28>
+                          x-parser-schema-id: <anonymous-schema-34>
                         completed_at:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-29>
-                      x-parser-schema-id: <anonymous-schema-22>
-                  x-parser-schema-id: <anonymous-schema-21>
+                          x-parser-schema-id: <anonymous-schema-35>
+                      x-parser-schema-id: <anonymous-schema-28>
+                  x-parser-schema-id: <anonymous-schema-27>
               x-parser-schema-id: ReplenishmentCompletedEvent
             examples:
               - name: completed
@@ -919,26 +1040,26 @@ channels:
                       properties:
                         request_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-32>
+                          x-parser-schema-id: <anonymous-schema-38>
                         site_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-33>
+                          x-parser-schema-id: <anonymous-schema-39>
                         sku:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-34>
+                          x-parser-schema-id: <anonymous-schema-40>
                         reason:
                           type: string
                           enum:
                             - OPERATOR
                             - ASSIGNMENT_CHANGED
                             - POLICY_REMOVED
-                          x-parser-schema-id: <anonymous-schema-35>
+                          x-parser-schema-id: <anonymous-schema-41>
                         cancelled_at:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-36>
-                      x-parser-schema-id: <anonymous-schema-31>
-                  x-parser-schema-id: <anonymous-schema-30>
+                          x-parser-schema-id: <anonymous-schema-42>
+                      x-parser-schema-id: <anonymous-schema-37>
+                  x-parser-schema-id: <anonymous-schema-36>
               x-parser-schema-id: ReplenishmentCancelledEvent
             examples:
               - name: cancelled
@@ -1033,29 +1154,29 @@ channels:
                       properties:
                         site_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-39>
+                          x-parser-schema-id: <anonymous-schema-45>
                         sku:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-40>
+                          x-parser-schema-id: <anonymous-schema-46>
                         min_qty:
                           type: integer
                           minimum: 0
-                          x-parser-schema-id: <anonymous-schema-41>
+                          x-parser-schema-id: <anonymous-schema-47>
                         max_qty:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-42>
+                          x-parser-schema-id: <anonymous-schema-48>
                         multiple:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-43>
+                          x-parser-schema-id: <anonymous-schema-49>
                         multiple_source:
                           type: string
                           enum:
                             - DECLARED
                             - PACK_DERIVED
                           description: Optional; absent on facts that do not say.
-                          x-parser-schema-id: <anonymous-schema-44>
+                          x-parser-schema-id: <anonymous-schema-50>
                         kind:
                           type: string
                           enum:
@@ -1065,7 +1186,7 @@ channels:
                             The policy's rule (ADR 0015). Optional; absent on a
                             MIN_MAX declaration, whose payload is byte-identical
                             to before ADR 0015.
-                          x-parser-schema-id: <anonymous-schema-45>
+                          x-parser-schema-id: <anonymous-schema-51>
                         target_days_of_cover:
                           type: integer
                           minimum: 1
@@ -1073,7 +1194,7 @@ channels:
                             DEMAND_COVER parameter (ADR 0015): days of forward
                             cover to hold at the pick face. Present only when
                             kind is DEMAND_COVER; default 3.
-                          x-parser-schema-id: <anonymous-schema-46>
+                          x-parser-schema-id: <anonymous-schema-52>
                         demand_window_days:
                           type: integer
                           minimum: 1
@@ -1081,17 +1202,17 @@ channels:
                             DEMAND_COVER parameter (ADR 0015): trailing window
                             the demand rate is derived over. Present only when
                             kind is DEMAND_COVER; default 7.
-                          x-parser-schema-id: <anonymous-schema-47>
+                          x-parser-schema-id: <anonymous-schema-53>
                         version:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-48>
+                          x-parser-schema-id: <anonymous-schema-54>
                         declared_at:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-49>
-                      x-parser-schema-id: <anonymous-schema-38>
-                  x-parser-schema-id: <anonymous-schema-37>
+                          x-parser-schema-id: <anonymous-schema-55>
+                      x-parser-schema-id: <anonymous-schema-44>
+                  x-parser-schema-id: <anonymous-schema-43>
               x-parser-schema-id: ReplenishmentPolicyDeclaredEvent
             examples:
               - name: declared
@@ -1148,7 +1269,7 @@ channels:
       every message carries the CloudEvents content-type header (plus the
       optional W3C `traceparent` of the writing request). Dispatch on the
       full `type`, ignore unknown types, dedupe on `id`, apply by `version`.
-    x-eventcatalog-channel-version: 1.1.0
+    x-eventcatalog-channel-version: 1.3.0
     subscribe:
       operationId: applyProductMasterPackLevel
       summary: Apply product-master pack-level facts to the local packaging copy.
@@ -1242,7 +1363,7 @@ channels:
                       properties:
                         sku:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-52>
+                          x-parser-schema-id: <anonymous-schema-58>
                         level:
                           type: string
                           enum:
@@ -1250,43 +1371,43 @@ channels:
                             - INNER
                             - CASE
                             - PALLET
-                          x-parser-schema-id: <anonymous-schema-53>
+                          x-parser-schema-id: <anonymous-schema-59>
                         gtin:
                           type: string
                           pattern: ^[0-9]{14}$
-                          x-parser-schema-id: <anonymous-schema-54>
+                          x-parser-schema-id: <anonymous-schema-60>
                         child_gtin:
                           type: string
                           pattern: ^[0-9]{14}$
-                          x-parser-schema-id: <anonymous-schema-55>
+                          x-parser-schema-id: <anonymous-schema-61>
                         qty_of_child:
                           type: integer
                           minimum: 2
                           maximum: 1000000
                           description: Absent for EACH.
-                          x-parser-schema-id: <anonymous-schema-56>
+                          x-parser-schema-id: <anonymous-schema-62>
                         units_per_pack:
                           type: integer
                           minimum: 1
                           maximum: 1000000
                           description: Direct factor to eaches; 1 for EACH.
-                          x-parser-schema-id: <anonymous-schema-57>
+                          x-parser-schema-id: <anonymous-schema-63>
                         is_orderable:
                           type: boolean
-                          x-parser-schema-id: <anonymous-schema-58>
+                          x-parser-schema-id: <anonymous-schema-64>
                         is_despatch_unit:
                           type: boolean
-                          x-parser-schema-id: <anonymous-schema-59>
+                          x-parser-schema-id: <anonymous-schema-65>
                         effective_from:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-60>
+                          x-parser-schema-id: <anonymous-schema-66>
                         version:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-61>
-                      x-parser-schema-id: <anonymous-schema-51>
-                  x-parser-schema-id: <anonymous-schema-50>
+                          x-parser-schema-id: <anonymous-schema-67>
+                      x-parser-schema-id: <anonymous-schema-57>
+                  x-parser-schema-id: <anonymous-schema-56>
               x-parser-schema-id: ProductPackLevelDeclaredEvent
             messageId: product-master-ProductPackLevelDeclared
           - name: ProductPackLevelRetired
@@ -1366,7 +1487,7 @@ channels:
                       properties:
                         sku:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-64>
+                          x-parser-schema-id: <anonymous-schema-70>
                         level:
                           type: string
                           enum:
@@ -1374,15 +1495,15 @@ channels:
                             - INNER
                             - CASE
                             - PALLET
-                          x-parser-schema-id: <anonymous-schema-65>
+                          x-parser-schema-id: <anonymous-schema-71>
                         gtin:
                           type: string
                           pattern: ^[0-9]{14}$
-                          x-parser-schema-id: <anonymous-schema-66>
+                          x-parser-schema-id: <anonymous-schema-72>
                         effective_to:
                           type: string
                           format: date-time
-                          x-parser-schema-id: <anonymous-schema-67>
+                          x-parser-schema-id: <anonymous-schema-73>
                         reason:
                           type: string
                           minLength: 1
@@ -1390,13 +1511,13 @@ channels:
                           description: >-
                             Sent by the producer; this consumer does not read
                             it.
-                          x-parser-schema-id: <anonymous-schema-68>
+                          x-parser-schema-id: <anonymous-schema-74>
                         version:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-69>
-                      x-parser-schema-id: <anonymous-schema-63>
-                  x-parser-schema-id: <anonymous-schema-62>
+                          x-parser-schema-id: <anonymous-schema-75>
+                      x-parser-schema-id: <anonymous-schema-69>
+                  x-parser-schema-id: <anonymous-schema-68>
               x-parser-schema-id: ProductPackLevelRetiredEvent
             messageId: product-master-ProductPackLevelRetired
   warehouse.inventory.events:
@@ -1537,44 +1658,44 @@ channels:
                       properties:
                         site_code:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-72>
+                          x-parser-schema-id: <anonymous-schema-78>
                         bin:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-73>
+                          x-parser-schema-id: <anonymous-schema-79>
                         sku:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-74>
+                          x-parser-schema-id: <anonymous-schema-80>
                         on_hand:
                           type: integer
                           minimum: 0
                           description: Absolute units in the bin after the change.
-                          x-parser-schema-id: <anonymous-schema-75>
+                          x-parser-schema-id: <anonymous-schema-81>
                         reserved:
                           type: integer
                           minimum: 0
                           description: Units of this bin bound by active reservations.
-                          x-parser-schema-id: <anonymous-schema-76>
+                          x-parser-schema-id: <anonymous-schema-82>
                         version:
                           type: integer
                           minimum: 1
                           description: Per-(bin
                           sku) monotonically increasing; keep the highest.: null
-                          x-parser-schema-id: <anonymous-schema-77>
+                          x-parser-schema-id: <anonymous-schema-83>
                         reason:
                           type: string
                           description: >-
                             Sent by the producer; this consumer does not read
                             it.
-                          x-parser-schema-id: <anonymous-schema-78>
+                          x-parser-schema-id: <anonymous-schema-84>
                         occurred_at:
                           type: string
                           format: date-time
                           description: >-
                             Sent by the producer; this consumer does not read
                             it.
-                          x-parser-schema-id: <anonymous-schema-79>
-                      x-parser-schema-id: <anonymous-schema-71>
-                  x-parser-schema-id: <anonymous-schema-70>
+                          x-parser-schema-id: <anonymous-schema-85>
+                      x-parser-schema-id: <anonymous-schema-77>
+                  x-parser-schema-id: <anonymous-schema-76>
               x-parser-schema-id: BinStockLevelChangedEvent
             messageId: inventory-storage-BinStockLevelChanged
           - name: StockRelocated
@@ -1666,45 +1787,45 @@ channels:
                       properties:
                         relocation_id:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-82>
+                          x-parser-schema-id: <anonymous-schema-88>
                         site_code:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-83>
+                          x-parser-schema-id: <anonymous-schema-89>
                         sku:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-84>
+                          x-parser-schema-id: <anonymous-schema-90>
                         from_bin:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-85>
+                          x-parser-schema-id: <anonymous-schema-91>
                         to_bin:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-86>
+                          x-parser-schema-id: <anonymous-schema-92>
                         quantity:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-87>
+                          x-parser-schema-id: <anonymous-schema-93>
                         reason:
                           type: string
                           description: >-
                             Act only on REPLENISHMENT; SLOTTING, CONSOLIDATION,
                             MANUAL and any other value are ignored.
-                          x-parser-schema-id: <anonymous-schema-88>
+                          x-parser-schema-id: <anonymous-schema-94>
                         source_ref:
                           type: string
                           maxLength: 200
                           description: >-
                             The request id on a replenishment; "" or another
                             reference otherwise.
-                          x-parser-schema-id: <anonymous-schema-89>
+                          x-parser-schema-id: <anonymous-schema-95>
                         occurred_at:
                           type: string
                           format: date-time
                           description: >-
                             Sent by the producer; this consumer does not read
                             it.
-                          x-parser-schema-id: <anonymous-schema-90>
-                      x-parser-schema-id: <anonymous-schema-81>
-                  x-parser-schema-id: <anonymous-schema-80>
+                          x-parser-schema-id: <anonymous-schema-96>
+                      x-parser-schema-id: <anonymous-schema-87>
+                  x-parser-schema-id: <anonymous-schema-86>
               x-parser-schema-id: StockRelocatedEvent
             messageId: inventory-storage-StockRelocated
   warehouse.slotting-optimization.events:
@@ -1808,18 +1929,18 @@ channels:
                   properties:
                     plan_id:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-93>
+                      x-parser-schema-id: <anonymous-schema-99>
                     site_id:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-94>
+                      x-parser-schema-id: <anonymous-schema-100>
                     approved_at:
                       type: string
                       format: date-time
-                      x-parser-schema-id: <anonymous-schema-95>
+                      x-parser-schema-id: <anonymous-schema-101>
                     supersedes_plan_id:
                       type: string
                       description: Sent by the producer; this consumer does not read it.
-                      x-parser-schema-id: <anonymous-schema-96>
+                      x-parser-schema-id: <anonymous-schema-102>
                     assignments:
                       type: array
                       description: The FULL assignment map of the plan.
@@ -1831,15 +1952,15 @@ channels:
                         properties:
                           sku:
                             type: string
-                            x-parser-schema-id: <anonymous-schema-98>
+                            x-parser-schema-id: <anonymous-schema-104>
                           slot:
                             type: string
                             description: >-
                               The facility-layout location code of the forward
                               slot.
-                            x-parser-schema-id: <anonymous-schema-99>
+                            x-parser-schema-id: <anonymous-schema-105>
                         x-parser-schema-id: SlotAssignment
-                      x-parser-schema-id: <anonymous-schema-97>
+                      x-parser-schema-id: <anonymous-schema-103>
                     moves:
                       type: array
                       description: Sent by the producer; this consumer does not read it.
@@ -1851,26 +1972,26 @@ channels:
                         properties:
                           sku:
                             type: string
-                            x-parser-schema-id: <anonymous-schema-101>
+                            x-parser-schema-id: <anonymous-schema-107>
                           from_slot:
                             type: string
                             description: Omitted for an Assign.
-                            x-parser-schema-id: <anonymous-schema-102>
+                            x-parser-schema-id: <anonymous-schema-108>
                           to_slot:
                             type: string
                             description: Omitted for a Vacate.
-                            x-parser-schema-id: <anonymous-schema-103>
+                            x-parser-schema-id: <anonymous-schema-109>
                           kind:
                             type: string
                             enum:
                               - Assign
                               - Relocate
                               - Vacate
-                            x-parser-schema-id: <anonymous-schema-104>
+                            x-parser-schema-id: <anonymous-schema-110>
                         x-parser-schema-id: SlotMove
-                      x-parser-schema-id: <anonymous-schema-100>
-                  x-parser-schema-id: <anonymous-schema-92>
-              x-parser-schema-id: <anonymous-schema-91>
+                      x-parser-schema-id: <anonymous-schema-106>
+                  x-parser-schema-id: <anonymous-schema-98>
+              x-parser-schema-id: <anonymous-schema-97>
           x-parser-schema-id: SlotPlanApprovedEvent
         messageId: slotting-optimization-SlotPlanApproved
   warehouse.facility.events:
@@ -1972,28 +2093,28 @@ channels:
                       properties:
                         zoneId:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-107>
+                          x-parser-schema-id: <anonymous-schema-113>
                         siteCode:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-108>
+                          x-parser-schema-id: <anonymous-schema-114>
                         areaCode:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-109>
+                          x-parser-schema-id: <anonymous-schema-115>
                         zoneCode:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-110>
+                          x-parser-schema-id: <anonymous-schema-116>
                         temperatureClass:
                           type: string
                           enum:
                             - Ambient
                             - Chilled
                             - Frozen
-                          x-parser-schema-id: <anonymous-schema-111>
+                          x-parser-schema-id: <anonymous-schema-117>
                         hazmat:
                           type: boolean
-                          x-parser-schema-id: <anonymous-schema-112>
-                      x-parser-schema-id: <anonymous-schema-106>
-                  x-parser-schema-id: <anonymous-schema-105>
+                          x-parser-schema-id: <anonymous-schema-118>
+                      x-parser-schema-id: <anonymous-schema-112>
+                  x-parser-schema-id: <anonymous-schema-111>
               x-parser-schema-id: ZoneRegisteredEvent
             messageId: facility-layout-ZoneRegistered
           - name: LocationSlotRegistered
@@ -2072,37 +2193,37 @@ channels:
                       properties:
                         locationCode:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-115>
+                          x-parser-schema-id: <anonymous-schema-121>
                         aisleId:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-116>
+                          x-parser-schema-id: <anonymous-schema-122>
                         zoneId:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-117>
+                          x-parser-schema-id: <anonymous-schema-123>
                         locationType:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-118>
+                          x-parser-schema-id: <anonymous-schema-124>
                         role:
                           type: string
                           description: Absent means Storage.
-                          x-parser-schema-id: <anonymous-schema-119>
+                          x-parser-schema-id: <anonymous-schema-125>
                         dockFlow:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-120>
+                          x-parser-schema-id: <anonymous-schema-126>
                         activities:
                           type: array
                           items:
                             type: string
-                            x-parser-schema-id: <anonymous-schema-122>
-                          x-parser-schema-id: <anonymous-schema-121>
+                            x-parser-schema-id: <anonymous-schema-128>
+                          x-parser-schema-id: <anonymous-schema-127>
                         maxWeightKg:
                           type: number
-                          x-parser-schema-id: <anonymous-schema-123>
+                          x-parser-schema-id: <anonymous-schema-129>
                         maxVolumeM3:
                           type: number
-                          x-parser-schema-id: <anonymous-schema-124>
-                      x-parser-schema-id: <anonymous-schema-114>
-                  x-parser-schema-id: <anonymous-schema-113>
+                          x-parser-schema-id: <anonymous-schema-130>
+                      x-parser-schema-id: <anonymous-schema-120>
+                  x-parser-schema-id: <anonymous-schema-119>
               x-parser-schema-id: LocationSlotRegisteredEvent
             messageId: facility-layout-LocationSlotRegistered
           - name: LocationSlotDecommissioned
@@ -2177,9 +2298,9 @@ channels:
                       properties:
                         locationCode:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-127>
-                      x-parser-schema-id: <anonymous-schema-126>
-                  x-parser-schema-id: <anonymous-schema-125>
+                          x-parser-schema-id: <anonymous-schema-133>
+                      x-parser-schema-id: <anonymous-schema-132>
+                  x-parser-schema-id: <anonymous-schema-131>
               x-parser-schema-id: LocationSlotDecommissionedEvent
             messageId: facility-layout-LocationSlotDecommissioned
   warehouse.order-management.events:
@@ -2306,33 +2427,33 @@ channels:
                     source_order_id:
                       type: string
                       description: The order whose line this demand derives from.
-                      x-parser-schema-id: <anonymous-schema-130>
+                      x-parser-schema-id: <anonymous-schema-136>
                     line_no:
                       type: integer
                       minimum: 1
                       description: The 1-based line number within the source order.
-                      x-parser-schema-id: <anonymous-schema-131>
+                      x-parser-schema-id: <anonymous-schema-137>
                     site_id:
                       type: string
                       description: The site the line's demand projects to.
-                      x-parser-schema-id: <anonymous-schema-132>
+                      x-parser-schema-id: <anonymous-schema-138>
                     sku:
                       type: string
                       description: The line's SKU.
-                      x-parser-schema-id: <anonymous-schema-133>
+                      x-parser-schema-id: <anonymous-schema-139>
                     demanded_units:
                       type: integer
                       minimum: 1
                       description: >-
                         The line's quantity; a REMOVED fact repeats the quantity
                         it removes.
-                      x-parser-schema-id: <anonymous-schema-134>
+                      x-parser-schema-id: <anonymous-schema-140>
                     due_at:
                       type: string
                       format: date-time
                       description: The line's promise cutoff
                       else the order-level promise date.: null
-                      x-parser-schema-id: <anonymous-schema-135>
+                      x-parser-schema-id: <anonymous-schema-141>
                     state:
                       type: string
                       enum:
@@ -2341,7 +2462,7 @@ channels:
                       description: >-
                         ACTIVE — the demand exists at the site; REMOVED — a
                         cancellation took it away.
-                      x-parser-schema-id: <anonymous-schema-136>
+                      x-parser-schema-id: <anonymous-schema-142>
                     assignment_version:
                       type: string
                       enum:
@@ -2350,9 +2471,9 @@ channels:
                       description: >-
                         The site-assignment regime that produced the fact
                         (order-management's ADR 0044).
-                      x-parser-schema-id: <anonymous-schema-137>
-                  x-parser-schema-id: <anonymous-schema-129>
-              x-parser-schema-id: <anonymous-schema-128>
+                      x-parser-schema-id: <anonymous-schema-143>
+                  x-parser-schema-id: <anonymous-schema-135>
+              x-parser-schema-id: <anonymous-schema-134>
           x-parser-schema-id: SiteSkuDemandChangedEvent
         examples:
           - name: active
@@ -2550,6 +2671,116 @@ components:
               policy_max: 60
               requested_at: '2026-10-17T09:30:00Z'
       messageId: pick-face-replenishment-ReplenishmentRequested
+    ReplenishmentPriorityRaised:
+      name: ReplenishmentPriorityRaised
+      title: Replenishment priority raised
+      summary: The pick face of an open request emptied; the request is now URGENT.
+      description: >
+        `type` =
+        `com.warehouse.wms.pick-face-replenishment.replenishment.ReplenishmentPriorityRaised`;
+
+        subject and key = the request id, so it follows its
+
+        `ReplenishmentRequested` on the same partition. Published at most once
+        per
+
+        request, on the integration topic only, and only with
+
+        `REPLENISHMENT_ESCALATION=on` (ADR 0019).
+      contentType: application/cloudevents+json
+      tags:
+        - name: replenishment
+      payload:
+        allOf:
+          - type: object
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                format: uuid
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                description: The aggregate instance id (the request id for request events).
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                x-parser-schema-id: <anonymous-schema-8>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            properties:
+              data:
+                type: object
+                required:
+                  - request_id
+                  - site_id
+                  - sku
+                  - priority
+                properties:
+                  request_id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-23>
+                  site_id:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-24>
+                  sku:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-25>
+                  priority:
+                    type: string
+                    enum:
+                      - URGENT
+                    x-parser-schema-id: <anonymous-schema-26>
+                x-parser-schema-id: <anonymous-schema-22>
+            x-parser-schema-id: <anonymous-schema-21>
+        x-parser-schema-id: ReplenishmentPriorityRaisedEvent
+      examples:
+        - name: priorityRaised
+          summary: The face emptied while its request was still open.
+          payload:
+            specversion: '1.0'
+            id: 7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d
+            source: /warehouse/pick-face-replenishment
+            type: >-
+              com.warehouse.wms.pick-face-replenishment.replenishment.ReplenishmentPriorityRaised
+            subject: repl-3b0e8d2a-7c41-4f6a-9d15-2a8b6c4e1f07
+            time: '2026-10-17T09:45:00Z'
+            datacontenttype: application/json
+            dataschema: >-
+              urn:warehouse:pick-face-replenishment:events:ReplenishmentPriorityRaised:v1
+            data:
+              request_id: repl-3b0e8d2a-7c41-4f6a-9d15-2a8b6c4e1f07
+              site_id: WH1
+              sku: SKU-1
+              priority: URGENT
+      messageId: pick-face-replenishment-ReplenishmentPriorityRaised
     ReplenishmentCompleted:
       x-no-consumer-reason: ledger mirror of inventory-storage's StockRelocated; consumed on demand
       name: ReplenishmentCompleted
@@ -2624,30 +2855,30 @@ components:
                 properties:
                   request_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-23>
+                    x-parser-schema-id: <anonymous-schema-29>
                   site_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-24>
+                    x-parser-schema-id: <anonymous-schema-30>
                   sku:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-25>
+                    x-parser-schema-id: <anonymous-schema-31>
                   forward_bin:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-26>
+                    x-parser-schema-id: <anonymous-schema-32>
                   source_bin:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-27>
+                    x-parser-schema-id: <anonymous-schema-33>
                   quantity:
                     type: integer
                     minimum: 1
                     description: What StockRelocated moved.
-                    x-parser-schema-id: <anonymous-schema-28>
+                    x-parser-schema-id: <anonymous-schema-34>
                   completed_at:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-29>
-                x-parser-schema-id: <anonymous-schema-22>
-            x-parser-schema-id: <anonymous-schema-21>
+                    x-parser-schema-id: <anonymous-schema-35>
+                x-parser-schema-id: <anonymous-schema-28>
+            x-parser-schema-id: <anonymous-schema-27>
         x-parser-schema-id: ReplenishmentCompletedEvent
       examples:
         - name: completed
@@ -2748,26 +2979,26 @@ components:
                 properties:
                   request_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-32>
+                    x-parser-schema-id: <anonymous-schema-38>
                   site_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-33>
+                    x-parser-schema-id: <anonymous-schema-39>
                   sku:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-34>
+                    x-parser-schema-id: <anonymous-schema-40>
                   reason:
                     type: string
                     enum:
                       - OPERATOR
                       - ASSIGNMENT_CHANGED
                       - POLICY_REMOVED
-                    x-parser-schema-id: <anonymous-schema-35>
+                    x-parser-schema-id: <anonymous-schema-41>
                   cancelled_at:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-36>
-                x-parser-schema-id: <anonymous-schema-31>
-            x-parser-schema-id: <anonymous-schema-30>
+                    x-parser-schema-id: <anonymous-schema-42>
+                x-parser-schema-id: <anonymous-schema-37>
+            x-parser-schema-id: <anonymous-schema-36>
         x-parser-schema-id: ReplenishmentCancelledEvent
       examples:
         - name: cancelled
@@ -2863,29 +3094,29 @@ components:
                 properties:
                   site_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-39>
+                    x-parser-schema-id: <anonymous-schema-45>
                   sku:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-40>
+                    x-parser-schema-id: <anonymous-schema-46>
                   min_qty:
                     type: integer
                     minimum: 0
-                    x-parser-schema-id: <anonymous-schema-41>
+                    x-parser-schema-id: <anonymous-schema-47>
                   max_qty:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-42>
+                    x-parser-schema-id: <anonymous-schema-48>
                   multiple:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-43>
+                    x-parser-schema-id: <anonymous-schema-49>
                   multiple_source:
                     type: string
                     enum:
                       - DECLARED
                       - PACK_DERIVED
                     description: Optional; absent on facts that do not say.
-                    x-parser-schema-id: <anonymous-schema-44>
+                    x-parser-schema-id: <anonymous-schema-50>
                   kind:
                     type: string
                     enum:
@@ -2895,7 +3126,7 @@ components:
                       The policy's rule (ADR 0015). Optional; absent on a
                       MIN_MAX declaration, whose payload is byte-identical to
                       before ADR 0015.
-                    x-parser-schema-id: <anonymous-schema-45>
+                    x-parser-schema-id: <anonymous-schema-51>
                   target_days_of_cover:
                     type: integer
                     minimum: 1
@@ -2903,7 +3134,7 @@ components:
                       DEMAND_COVER parameter (ADR 0015): days of forward cover
                       to hold at the pick face. Present only when kind is
                       DEMAND_COVER; default 3.
-                    x-parser-schema-id: <anonymous-schema-46>
+                    x-parser-schema-id: <anonymous-schema-52>
                   demand_window_days:
                     type: integer
                     minimum: 1
@@ -2911,17 +3142,17 @@ components:
                       DEMAND_COVER parameter (ADR 0015): trailing window the
                       demand rate is derived over. Present only when kind is
                       DEMAND_COVER; default 7.
-                    x-parser-schema-id: <anonymous-schema-47>
+                    x-parser-schema-id: <anonymous-schema-53>
                   version:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-48>
+                    x-parser-schema-id: <anonymous-schema-54>
                   declared_at:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-49>
-                x-parser-schema-id: <anonymous-schema-38>
-            x-parser-schema-id: <anonymous-schema-37>
+                    x-parser-schema-id: <anonymous-schema-55>
+                x-parser-schema-id: <anonymous-schema-44>
+            x-parser-schema-id: <anonymous-schema-43>
         x-parser-schema-id: ReplenishmentPolicyDeclaredEvent
       examples:
         - name: declared
@@ -3183,30 +3414,30 @@ components:
                 properties:
                   request_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-23>
+                    x-parser-schema-id: <anonymous-schema-29>
                   site_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-24>
+                    x-parser-schema-id: <anonymous-schema-30>
                   sku:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-25>
+                    x-parser-schema-id: <anonymous-schema-31>
                   forward_bin:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-26>
+                    x-parser-schema-id: <anonymous-schema-32>
                   source_bin:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-27>
+                    x-parser-schema-id: <anonymous-schema-33>
                   quantity:
                     type: integer
                     minimum: 1
                     description: What StockRelocated moved.
-                    x-parser-schema-id: <anonymous-schema-28>
+                    x-parser-schema-id: <anonymous-schema-34>
                   completed_at:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-29>
-                x-parser-schema-id: <anonymous-schema-22>
-            x-parser-schema-id: <anonymous-schema-21>
+                    x-parser-schema-id: <anonymous-schema-35>
+                x-parser-schema-id: <anonymous-schema-28>
+            x-parser-schema-id: <anonymous-schema-27>
         x-parser-schema-id: ReplenishmentCompletedEvent
       examples:
         - name: completed
@@ -3300,26 +3531,26 @@ components:
                 properties:
                   request_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-32>
+                    x-parser-schema-id: <anonymous-schema-38>
                   site_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-33>
+                    x-parser-schema-id: <anonymous-schema-39>
                   sku:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-34>
+                    x-parser-schema-id: <anonymous-schema-40>
                   reason:
                     type: string
                     enum:
                       - OPERATOR
                       - ASSIGNMENT_CHANGED
                       - POLICY_REMOVED
-                    x-parser-schema-id: <anonymous-schema-35>
+                    x-parser-schema-id: <anonymous-schema-41>
                   cancelled_at:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-36>
-                x-parser-schema-id: <anonymous-schema-31>
-            x-parser-schema-id: <anonymous-schema-30>
+                    x-parser-schema-id: <anonymous-schema-42>
+                x-parser-schema-id: <anonymous-schema-37>
+            x-parser-schema-id: <anonymous-schema-36>
         x-parser-schema-id: ReplenishmentCancelledEvent
       examples:
         - name: cancelled
@@ -3424,33 +3655,33 @@ components:
                   source_order_id:
                     type: string
                     description: The order whose line this demand derives from.
-                    x-parser-schema-id: <anonymous-schema-130>
+                    x-parser-schema-id: <anonymous-schema-136>
                   line_no:
                     type: integer
                     minimum: 1
                     description: The 1-based line number within the source order.
-                    x-parser-schema-id: <anonymous-schema-131>
+                    x-parser-schema-id: <anonymous-schema-137>
                   site_id:
                     type: string
                     description: The site the line's demand projects to.
-                    x-parser-schema-id: <anonymous-schema-132>
+                    x-parser-schema-id: <anonymous-schema-138>
                   sku:
                     type: string
                     description: The line's SKU.
-                    x-parser-schema-id: <anonymous-schema-133>
+                    x-parser-schema-id: <anonymous-schema-139>
                   demanded_units:
                     type: integer
                     minimum: 1
                     description: >-
                       The line's quantity; a REMOVED fact repeats the quantity
                       it removes.
-                    x-parser-schema-id: <anonymous-schema-134>
+                    x-parser-schema-id: <anonymous-schema-140>
                   due_at:
                     type: string
                     format: date-time
                     description: The line's promise cutoff
                     else the order-level promise date.: null
-                    x-parser-schema-id: <anonymous-schema-135>
+                    x-parser-schema-id: <anonymous-schema-141>
                   state:
                     type: string
                     enum:
@@ -3459,7 +3690,7 @@ components:
                     description: >-
                       ACTIVE — the demand exists at the site; REMOVED — a
                       cancellation took it away.
-                    x-parser-schema-id: <anonymous-schema-136>
+                    x-parser-schema-id: <anonymous-schema-142>
                   assignment_version:
                     type: string
                     enum:
@@ -3468,9 +3699,9 @@ components:
                     description: >-
                       The site-assignment regime that produced the fact
                       (order-management's ADR 0044).
-                    x-parser-schema-id: <anonymous-schema-137>
-                x-parser-schema-id: <anonymous-schema-129>
-            x-parser-schema-id: <anonymous-schema-128>
+                    x-parser-schema-id: <anonymous-schema-143>
+                x-parser-schema-id: <anonymous-schema-135>
+            x-parser-schema-id: <anonymous-schema-134>
         x-parser-schema-id: SiteSkuDemandChangedEvent
       examples:
         - name: active
@@ -3604,40 +3835,40 @@ components:
                 properties:
                   site_code:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-72>
+                    x-parser-schema-id: <anonymous-schema-78>
                   bin:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-73>
+                    x-parser-schema-id: <anonymous-schema-79>
                   sku:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-74>
+                    x-parser-schema-id: <anonymous-schema-80>
                   on_hand:
                     type: integer
                     minimum: 0
                     description: Absolute units in the bin after the change.
-                    x-parser-schema-id: <anonymous-schema-75>
+                    x-parser-schema-id: <anonymous-schema-81>
                   reserved:
                     type: integer
                     minimum: 0
                     description: Units of this bin bound by active reservations.
-                    x-parser-schema-id: <anonymous-schema-76>
+                    x-parser-schema-id: <anonymous-schema-82>
                   version:
                     type: integer
                     minimum: 1
                     description: Per-(bin
                     sku) monotonically increasing; keep the highest.: null
-                    x-parser-schema-id: <anonymous-schema-77>
+                    x-parser-schema-id: <anonymous-schema-83>
                   reason:
                     type: string
                     description: Sent by the producer; this consumer does not read it.
-                    x-parser-schema-id: <anonymous-schema-78>
+                    x-parser-schema-id: <anonymous-schema-84>
                   occurred_at:
                     type: string
                     format: date-time
                     description: Sent by the producer; this consumer does not read it.
-                    x-parser-schema-id: <anonymous-schema-79>
-                x-parser-schema-id: <anonymous-schema-71>
-            x-parser-schema-id: <anonymous-schema-70>
+                    x-parser-schema-id: <anonymous-schema-85>
+                x-parser-schema-id: <anonymous-schema-77>
+            x-parser-schema-id: <anonymous-schema-76>
         x-parser-schema-id: BinStockLevelChangedEvent
       messageId: inventory-storage-BinStockLevelChanged
     StockRelocated:
@@ -3725,43 +3956,43 @@ components:
                 properties:
                   relocation_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-82>
+                    x-parser-schema-id: <anonymous-schema-88>
                   site_code:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-83>
+                    x-parser-schema-id: <anonymous-schema-89>
                   sku:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-84>
+                    x-parser-schema-id: <anonymous-schema-90>
                   from_bin:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-85>
+                    x-parser-schema-id: <anonymous-schema-91>
                   to_bin:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-86>
+                    x-parser-schema-id: <anonymous-schema-92>
                   quantity:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-87>
+                    x-parser-schema-id: <anonymous-schema-93>
                   reason:
                     type: string
                     description: >-
                       Act only on REPLENISHMENT; SLOTTING, CONSOLIDATION, MANUAL
                       and any other value are ignored.
-                    x-parser-schema-id: <anonymous-schema-88>
+                    x-parser-schema-id: <anonymous-schema-94>
                   source_ref:
                     type: string
                     maxLength: 200
                     description: >-
                       The request id on a replenishment; "" or another reference
                       otherwise.
-                    x-parser-schema-id: <anonymous-schema-89>
+                    x-parser-schema-id: <anonymous-schema-95>
                   occurred_at:
                     type: string
                     format: date-time
                     description: Sent by the producer; this consumer does not read it.
-                    x-parser-schema-id: <anonymous-schema-90>
-                x-parser-schema-id: <anonymous-schema-81>
-            x-parser-schema-id: <anonymous-schema-80>
+                    x-parser-schema-id: <anonymous-schema-96>
+                x-parser-schema-id: <anonymous-schema-87>
+            x-parser-schema-id: <anonymous-schema-86>
         x-parser-schema-id: StockRelocatedEvent
       messageId: inventory-storage-StockRelocated
     SlotPlanApproved:
@@ -3837,18 +4068,18 @@ components:
                 properties:
                   plan_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-93>
+                    x-parser-schema-id: <anonymous-schema-99>
                   site_id:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-94>
+                    x-parser-schema-id: <anonymous-schema-100>
                   approved_at:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-95>
+                    x-parser-schema-id: <anonymous-schema-101>
                   supersedes_plan_id:
                     type: string
                     description: Sent by the producer; this consumer does not read it.
-                    x-parser-schema-id: <anonymous-schema-96>
+                    x-parser-schema-id: <anonymous-schema-102>
                   assignments:
                     type: array
                     description: The FULL assignment map of the plan.
@@ -3860,15 +4091,15 @@ components:
                       properties:
                         sku:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-98>
+                          x-parser-schema-id: <anonymous-schema-104>
                         slot:
                           type: string
                           description: >-
                             The facility-layout location code of the forward
                             slot.
-                          x-parser-schema-id: <anonymous-schema-99>
+                          x-parser-schema-id: <anonymous-schema-105>
                       x-parser-schema-id: SlotAssignment
-                    x-parser-schema-id: <anonymous-schema-97>
+                    x-parser-schema-id: <anonymous-schema-103>
                   moves:
                     type: array
                     description: Sent by the producer; this consumer does not read it.
@@ -3880,26 +4111,26 @@ components:
                       properties:
                         sku:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-101>
+                          x-parser-schema-id: <anonymous-schema-107>
                         from_slot:
                           type: string
                           description: Omitted for an Assign.
-                          x-parser-schema-id: <anonymous-schema-102>
+                          x-parser-schema-id: <anonymous-schema-108>
                         to_slot:
                           type: string
                           description: Omitted for a Vacate.
-                          x-parser-schema-id: <anonymous-schema-103>
+                          x-parser-schema-id: <anonymous-schema-109>
                         kind:
                           type: string
                           enum:
                             - Assign
                             - Relocate
                             - Vacate
-                          x-parser-schema-id: <anonymous-schema-104>
+                          x-parser-schema-id: <anonymous-schema-110>
                       x-parser-schema-id: SlotMove
-                    x-parser-schema-id: <anonymous-schema-100>
-                x-parser-schema-id: <anonymous-schema-92>
-            x-parser-schema-id: <anonymous-schema-91>
+                    x-parser-schema-id: <anonymous-schema-106>
+                x-parser-schema-id: <anonymous-schema-98>
+            x-parser-schema-id: <anonymous-schema-97>
         x-parser-schema-id: SlotPlanApprovedEvent
       messageId: slotting-optimization-SlotPlanApproved
     ZoneRegistered:
@@ -3975,28 +4206,28 @@ components:
                 properties:
                   zoneId:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-107>
+                    x-parser-schema-id: <anonymous-schema-113>
                   siteCode:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-108>
+                    x-parser-schema-id: <anonymous-schema-114>
                   areaCode:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-109>
+                    x-parser-schema-id: <anonymous-schema-115>
                   zoneCode:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-110>
+                    x-parser-schema-id: <anonymous-schema-116>
                   temperatureClass:
                     type: string
                     enum:
                       - Ambient
                       - Chilled
                       - Frozen
-                    x-parser-schema-id: <anonymous-schema-111>
+                    x-parser-schema-id: <anonymous-schema-117>
                   hazmat:
                     type: boolean
-                    x-parser-schema-id: <anonymous-schema-112>
-                x-parser-schema-id: <anonymous-schema-106>
-            x-parser-schema-id: <anonymous-schema-105>
+                    x-parser-schema-id: <anonymous-schema-118>
+                x-parser-schema-id: <anonymous-schema-112>
+            x-parser-schema-id: <anonymous-schema-111>
         x-parser-schema-id: ZoneRegisteredEvent
       messageId: facility-layout-ZoneRegistered
     LocationSlotRegistered:
@@ -4072,37 +4303,37 @@ components:
                 properties:
                   locationCode:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-115>
+                    x-parser-schema-id: <anonymous-schema-121>
                   aisleId:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-116>
+                    x-parser-schema-id: <anonymous-schema-122>
                   zoneId:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-117>
+                    x-parser-schema-id: <anonymous-schema-123>
                   locationType:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-118>
+                    x-parser-schema-id: <anonymous-schema-124>
                   role:
                     type: string
                     description: Absent means Storage.
-                    x-parser-schema-id: <anonymous-schema-119>
+                    x-parser-schema-id: <anonymous-schema-125>
                   dockFlow:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-120>
+                    x-parser-schema-id: <anonymous-schema-126>
                   activities:
                     type: array
                     items:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-122>
-                    x-parser-schema-id: <anonymous-schema-121>
+                      x-parser-schema-id: <anonymous-schema-128>
+                    x-parser-schema-id: <anonymous-schema-127>
                   maxWeightKg:
                     type: number
-                    x-parser-schema-id: <anonymous-schema-123>
+                    x-parser-schema-id: <anonymous-schema-129>
                   maxVolumeM3:
                     type: number
-                    x-parser-schema-id: <anonymous-schema-124>
-                x-parser-schema-id: <anonymous-schema-114>
-            x-parser-schema-id: <anonymous-schema-113>
+                    x-parser-schema-id: <anonymous-schema-130>
+                x-parser-schema-id: <anonymous-schema-120>
+            x-parser-schema-id: <anonymous-schema-119>
         x-parser-schema-id: LocationSlotRegisteredEvent
       messageId: facility-layout-LocationSlotRegistered
     LocationSlotDecommissioned:
@@ -4175,9 +4406,9 @@ components:
                 properties:
                   locationCode:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-127>
-                x-parser-schema-id: <anonymous-schema-126>
-            x-parser-schema-id: <anonymous-schema-125>
+                    x-parser-schema-id: <anonymous-schema-133>
+                x-parser-schema-id: <anonymous-schema-132>
+            x-parser-schema-id: <anonymous-schema-131>
         x-parser-schema-id: LocationSlotDecommissionedEvent
       messageId: facility-layout-LocationSlotDecommissioned
     ProductPackLevelDeclared:
@@ -4263,7 +4494,7 @@ components:
                 properties:
                   sku:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-52>
+                    x-parser-schema-id: <anonymous-schema-58>
                   level:
                     type: string
                     enum:
@@ -4271,43 +4502,43 @@ components:
                       - INNER
                       - CASE
                       - PALLET
-                    x-parser-schema-id: <anonymous-schema-53>
+                    x-parser-schema-id: <anonymous-schema-59>
                   gtin:
                     type: string
                     pattern: ^[0-9]{14}$
-                    x-parser-schema-id: <anonymous-schema-54>
+                    x-parser-schema-id: <anonymous-schema-60>
                   child_gtin:
                     type: string
                     pattern: ^[0-9]{14}$
-                    x-parser-schema-id: <anonymous-schema-55>
+                    x-parser-schema-id: <anonymous-schema-61>
                   qty_of_child:
                     type: integer
                     minimum: 2
                     maximum: 1000000
                     description: Absent for EACH.
-                    x-parser-schema-id: <anonymous-schema-56>
+                    x-parser-schema-id: <anonymous-schema-62>
                   units_per_pack:
                     type: integer
                     minimum: 1
                     maximum: 1000000
                     description: Direct factor to eaches; 1 for EACH.
-                    x-parser-schema-id: <anonymous-schema-57>
+                    x-parser-schema-id: <anonymous-schema-63>
                   is_orderable:
                     type: boolean
-                    x-parser-schema-id: <anonymous-schema-58>
+                    x-parser-schema-id: <anonymous-schema-64>
                   is_despatch_unit:
                     type: boolean
-                    x-parser-schema-id: <anonymous-schema-59>
+                    x-parser-schema-id: <anonymous-schema-65>
                   effective_from:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-60>
+                    x-parser-schema-id: <anonymous-schema-66>
                   version:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-61>
-                x-parser-schema-id: <anonymous-schema-51>
-            x-parser-schema-id: <anonymous-schema-50>
+                    x-parser-schema-id: <anonymous-schema-67>
+                x-parser-schema-id: <anonymous-schema-57>
+            x-parser-schema-id: <anonymous-schema-56>
         x-parser-schema-id: ProductPackLevelDeclaredEvent
       messageId: product-master-ProductPackLevelDeclared
     ProductPackLevelRetired:
@@ -4386,7 +4617,7 @@ components:
                 properties:
                   sku:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-64>
+                    x-parser-schema-id: <anonymous-schema-70>
                   level:
                     type: string
                     enum:
@@ -4394,27 +4625,27 @@ components:
                       - INNER
                       - CASE
                       - PALLET
-                    x-parser-schema-id: <anonymous-schema-65>
+                    x-parser-schema-id: <anonymous-schema-71>
                   gtin:
                     type: string
                     pattern: ^[0-9]{14}$
-                    x-parser-schema-id: <anonymous-schema-66>
+                    x-parser-schema-id: <anonymous-schema-72>
                   effective_to:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-67>
+                    x-parser-schema-id: <anonymous-schema-73>
                   reason:
                     type: string
                     minLength: 1
                     maxLength: 200
                     description: Sent by the producer; this consumer does not read it.
-                    x-parser-schema-id: <anonymous-schema-68>
+                    x-parser-schema-id: <anonymous-schema-74>
                   version:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-69>
-                x-parser-schema-id: <anonymous-schema-63>
-            x-parser-schema-id: <anonymous-schema-62>
+                    x-parser-schema-id: <anonymous-schema-75>
+                x-parser-schema-id: <anonymous-schema-69>
+            x-parser-schema-id: <anonymous-schema-68>
         x-parser-schema-id: ProductPackLevelRetiredEvent
       messageId: product-master-ProductPackLevelRetired
   schemas:
@@ -4476,7 +4707,7 @@ components:
               properties:
                 sku:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-52>
+                  x-parser-schema-id: <anonymous-schema-58>
                 level:
                   type: string
                   enum:
@@ -4484,43 +4715,43 @@ components:
                     - INNER
                     - CASE
                     - PALLET
-                  x-parser-schema-id: <anonymous-schema-53>
+                  x-parser-schema-id: <anonymous-schema-59>
                 gtin:
                   type: string
                   pattern: ^[0-9]{14}$
-                  x-parser-schema-id: <anonymous-schema-54>
+                  x-parser-schema-id: <anonymous-schema-60>
                 child_gtin:
                   type: string
                   pattern: ^[0-9]{14}$
-                  x-parser-schema-id: <anonymous-schema-55>
+                  x-parser-schema-id: <anonymous-schema-61>
                 qty_of_child:
                   type: integer
                   minimum: 2
                   maximum: 1000000
                   description: Absent for EACH.
-                  x-parser-schema-id: <anonymous-schema-56>
+                  x-parser-schema-id: <anonymous-schema-62>
                 units_per_pack:
                   type: integer
                   minimum: 1
                   maximum: 1000000
                   description: Direct factor to eaches; 1 for EACH.
-                  x-parser-schema-id: <anonymous-schema-57>
+                  x-parser-schema-id: <anonymous-schema-63>
                 is_orderable:
                   type: boolean
-                  x-parser-schema-id: <anonymous-schema-58>
+                  x-parser-schema-id: <anonymous-schema-64>
                 is_despatch_unit:
                   type: boolean
-                  x-parser-schema-id: <anonymous-schema-59>
+                  x-parser-schema-id: <anonymous-schema-65>
                 effective_from:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-60>
+                  x-parser-schema-id: <anonymous-schema-66>
                 version:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-61>
-              x-parser-schema-id: <anonymous-schema-51>
-          x-parser-schema-id: <anonymous-schema-50>
+                  x-parser-schema-id: <anonymous-schema-67>
+              x-parser-schema-id: <anonymous-schema-57>
+          x-parser-schema-id: <anonymous-schema-56>
       x-parser-schema-id: ProductPackLevelDeclaredEvent
     ProductPackLevelRetiredEvent:
       allOf:
@@ -4579,7 +4810,7 @@ components:
               properties:
                 sku:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-64>
+                  x-parser-schema-id: <anonymous-schema-70>
                 level:
                   type: string
                   enum:
@@ -4587,27 +4818,27 @@ components:
                     - INNER
                     - CASE
                     - PALLET
-                  x-parser-schema-id: <anonymous-schema-65>
+                  x-parser-schema-id: <anonymous-schema-71>
                 gtin:
                   type: string
                   pattern: ^[0-9]{14}$
-                  x-parser-schema-id: <anonymous-schema-66>
+                  x-parser-schema-id: <anonymous-schema-72>
                 effective_to:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-67>
+                  x-parser-schema-id: <anonymous-schema-73>
                 reason:
                   type: string
                   minLength: 1
                   maxLength: 200
                   description: Sent by the producer; this consumer does not read it.
-                  x-parser-schema-id: <anonymous-schema-68>
+                  x-parser-schema-id: <anonymous-schema-74>
                 version:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-69>
-              x-parser-schema-id: <anonymous-schema-63>
-          x-parser-schema-id: <anonymous-schema-62>
+                  x-parser-schema-id: <anonymous-schema-75>
+              x-parser-schema-id: <anonymous-schema-69>
+          x-parser-schema-id: <anonymous-schema-68>
       x-parser-schema-id: ProductPackLevelRetiredEvent
     CloudEventEnvelope:
       type: object
@@ -4754,6 +4985,77 @@ components:
               x-parser-schema-id: <anonymous-schema-10>
           x-parser-schema-id: <anonymous-schema-9>
       x-parser-schema-id: ReplenishmentRequestedEvent
+    ReplenishmentPriorityRaisedEvent:
+      allOf:
+        - type: object
+          required:
+            - specversion
+            - id
+            - source
+            - type
+            - subject
+            - time
+            - datacontenttype
+            - dataschema
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-1>
+            id:
+              type: string
+              format: uuid
+              x-parser-schema-id: <anonymous-schema-2>
+            source:
+              type: string
+              x-parser-schema-id: <anonymous-schema-3>
+            type:
+              type: string
+              x-parser-schema-id: <anonymous-schema-4>
+            subject:
+              type: string
+              description: The aggregate instance id (the request id for request events).
+              x-parser-schema-id: <anonymous-schema-5>
+            time:
+              type: string
+              format: date-time
+              x-parser-schema-id: <anonymous-schema-6>
+            datacontenttype:
+              type: string
+              const: application/json
+              x-parser-schema-id: <anonymous-schema-7>
+            dataschema:
+              type: string
+              x-parser-schema-id: <anonymous-schema-8>
+          x-parser-schema-id: CloudEventEnvelope
+        - type: object
+          properties:
+            data:
+              type: object
+              required:
+                - request_id
+                - site_id
+                - sku
+                - priority
+              properties:
+                request_id:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-23>
+                site_id:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-24>
+                sku:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-25>
+                priority:
+                  type: string
+                  enum:
+                    - URGENT
+                  x-parser-schema-id: <anonymous-schema-26>
+              x-parser-schema-id: <anonymous-schema-22>
+          x-parser-schema-id: <anonymous-schema-21>
+      x-parser-schema-id: ReplenishmentPriorityRaisedEvent
     ReplenishmentCompletedEvent:
       allOf:
         - type: object
@@ -4813,30 +5115,30 @@ components:
               properties:
                 request_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-23>
+                  x-parser-schema-id: <anonymous-schema-29>
                 site_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-24>
+                  x-parser-schema-id: <anonymous-schema-30>
                 sku:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-25>
+                  x-parser-schema-id: <anonymous-schema-31>
                 forward_bin:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-26>
+                  x-parser-schema-id: <anonymous-schema-32>
                 source_bin:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-27>
+                  x-parser-schema-id: <anonymous-schema-33>
                 quantity:
                   type: integer
                   minimum: 1
                   description: What StockRelocated moved.
-                  x-parser-schema-id: <anonymous-schema-28>
+                  x-parser-schema-id: <anonymous-schema-34>
                 completed_at:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-29>
-              x-parser-schema-id: <anonymous-schema-22>
-          x-parser-schema-id: <anonymous-schema-21>
+                  x-parser-schema-id: <anonymous-schema-35>
+              x-parser-schema-id: <anonymous-schema-28>
+          x-parser-schema-id: <anonymous-schema-27>
       x-parser-schema-id: ReplenishmentCompletedEvent
     ReplenishmentCancelledEvent:
       allOf:
@@ -4895,26 +5197,26 @@ components:
               properties:
                 request_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-32>
+                  x-parser-schema-id: <anonymous-schema-38>
                 site_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-33>
+                  x-parser-schema-id: <anonymous-schema-39>
                 sku:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-34>
+                  x-parser-schema-id: <anonymous-schema-40>
                 reason:
                   type: string
                   enum:
                     - OPERATOR
                     - ASSIGNMENT_CHANGED
                     - POLICY_REMOVED
-                  x-parser-schema-id: <anonymous-schema-35>
+                  x-parser-schema-id: <anonymous-schema-41>
                 cancelled_at:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-36>
-              x-parser-schema-id: <anonymous-schema-31>
-          x-parser-schema-id: <anonymous-schema-30>
+                  x-parser-schema-id: <anonymous-schema-42>
+              x-parser-schema-id: <anonymous-schema-37>
+          x-parser-schema-id: <anonymous-schema-36>
       x-parser-schema-id: ReplenishmentCancelledEvent
     ReplenishmentPolicyDeclaredEvent:
       allOf:
@@ -4975,29 +5277,29 @@ components:
               properties:
                 site_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-39>
+                  x-parser-schema-id: <anonymous-schema-45>
                 sku:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-40>
+                  x-parser-schema-id: <anonymous-schema-46>
                 min_qty:
                   type: integer
                   minimum: 0
-                  x-parser-schema-id: <anonymous-schema-41>
+                  x-parser-schema-id: <anonymous-schema-47>
                 max_qty:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-42>
+                  x-parser-schema-id: <anonymous-schema-48>
                 multiple:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-43>
+                  x-parser-schema-id: <anonymous-schema-49>
                 multiple_source:
                   type: string
                   enum:
                     - DECLARED
                     - PACK_DERIVED
                   description: Optional; absent on facts that do not say.
-                  x-parser-schema-id: <anonymous-schema-44>
+                  x-parser-schema-id: <anonymous-schema-50>
                 kind:
                   type: string
                   enum:
@@ -5007,7 +5309,7 @@ components:
                     The policy's rule (ADR 0015). Optional; absent on a MIN_MAX
                     declaration, whose payload is byte-identical to before ADR
                     0015.
-                  x-parser-schema-id: <anonymous-schema-45>
+                  x-parser-schema-id: <anonymous-schema-51>
                 target_days_of_cover:
                   type: integer
                   minimum: 1
@@ -5015,7 +5317,7 @@ components:
                     DEMAND_COVER parameter (ADR 0015): days of forward cover to
                     hold at the pick face. Present only when kind is
                     DEMAND_COVER; default 3.
-                  x-parser-schema-id: <anonymous-schema-46>
+                  x-parser-schema-id: <anonymous-schema-52>
                 demand_window_days:
                   type: integer
                   minimum: 1
@@ -5023,17 +5325,17 @@ components:
                     DEMAND_COVER parameter (ADR 0015): trailing window the
                     demand rate is derived over. Present only when kind is
                     DEMAND_COVER; default 7.
-                  x-parser-schema-id: <anonymous-schema-47>
+                  x-parser-schema-id: <anonymous-schema-53>
                 version:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-48>
+                  x-parser-schema-id: <anonymous-schema-54>
                 declared_at:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-49>
-              x-parser-schema-id: <anonymous-schema-38>
-          x-parser-schema-id: <anonymous-schema-37>
+                  x-parser-schema-id: <anonymous-schema-55>
+              x-parser-schema-id: <anonymous-schema-44>
+          x-parser-schema-id: <anonymous-schema-43>
       x-parser-schema-id: ReplenishmentPolicyDeclaredEvent
     SiteSkuDemandChangedEvent:
       allOf:
@@ -5096,33 +5398,33 @@ components:
                 source_order_id:
                   type: string
                   description: The order whose line this demand derives from.
-                  x-parser-schema-id: <anonymous-schema-130>
+                  x-parser-schema-id: <anonymous-schema-136>
                 line_no:
                   type: integer
                   minimum: 1
                   description: The 1-based line number within the source order.
-                  x-parser-schema-id: <anonymous-schema-131>
+                  x-parser-schema-id: <anonymous-schema-137>
                 site_id:
                   type: string
                   description: The site the line's demand projects to.
-                  x-parser-schema-id: <anonymous-schema-132>
+                  x-parser-schema-id: <anonymous-schema-138>
                 sku:
                   type: string
                   description: The line's SKU.
-                  x-parser-schema-id: <anonymous-schema-133>
+                  x-parser-schema-id: <anonymous-schema-139>
                 demanded_units:
                   type: integer
                   minimum: 1
                   description: >-
                     The line's quantity; a REMOVED fact repeats the quantity it
                     removes.
-                  x-parser-schema-id: <anonymous-schema-134>
+                  x-parser-schema-id: <anonymous-schema-140>
                 due_at:
                   type: string
                   format: date-time
                   description: The line's promise cutoff
                   else the order-level promise date.: null
-                  x-parser-schema-id: <anonymous-schema-135>
+                  x-parser-schema-id: <anonymous-schema-141>
                 state:
                   type: string
                   enum:
@@ -5131,7 +5433,7 @@ components:
                   description: >-
                     ACTIVE — the demand exists at the site; REMOVED — a
                     cancellation took it away.
-                  x-parser-schema-id: <anonymous-schema-136>
+                  x-parser-schema-id: <anonymous-schema-142>
                 assignment_version:
                   type: string
                   enum:
@@ -5140,9 +5442,9 @@ components:
                   description: >-
                     The site-assignment regime that produced the fact
                     (order-management's ADR 0044).
-                  x-parser-schema-id: <anonymous-schema-137>
-              x-parser-schema-id: <anonymous-schema-129>
-          x-parser-schema-id: <anonymous-schema-128>
+                  x-parser-schema-id: <anonymous-schema-143>
+              x-parser-schema-id: <anonymous-schema-135>
+          x-parser-schema-id: <anonymous-schema-134>
       x-parser-schema-id: SiteSkuDemandChangedEvent
     BinStockLevelChangedEvent:
       allOf:
@@ -5202,40 +5504,40 @@ components:
               properties:
                 site_code:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-72>
+                  x-parser-schema-id: <anonymous-schema-78>
                 bin:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-73>
+                  x-parser-schema-id: <anonymous-schema-79>
                 sku:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-74>
+                  x-parser-schema-id: <anonymous-schema-80>
                 on_hand:
                   type: integer
                   minimum: 0
                   description: Absolute units in the bin after the change.
-                  x-parser-schema-id: <anonymous-schema-75>
+                  x-parser-schema-id: <anonymous-schema-81>
                 reserved:
                   type: integer
                   minimum: 0
                   description: Units of this bin bound by active reservations.
-                  x-parser-schema-id: <anonymous-schema-76>
+                  x-parser-schema-id: <anonymous-schema-82>
                 version:
                   type: integer
                   minimum: 1
                   description: Per-(bin
                   sku) monotonically increasing; keep the highest.: null
-                  x-parser-schema-id: <anonymous-schema-77>
+                  x-parser-schema-id: <anonymous-schema-83>
                 reason:
                   type: string
                   description: Sent by the producer; this consumer does not read it.
-                  x-parser-schema-id: <anonymous-schema-78>
+                  x-parser-schema-id: <anonymous-schema-84>
                 occurred_at:
                   type: string
                   format: date-time
                   description: Sent by the producer; this consumer does not read it.
-                  x-parser-schema-id: <anonymous-schema-79>
-              x-parser-schema-id: <anonymous-schema-71>
-          x-parser-schema-id: <anonymous-schema-70>
+                  x-parser-schema-id: <anonymous-schema-85>
+              x-parser-schema-id: <anonymous-schema-77>
+          x-parser-schema-id: <anonymous-schema-76>
       x-parser-schema-id: BinStockLevelChangedEvent
     StockRelocatedEvent:
       allOf:
@@ -5297,43 +5599,43 @@ components:
               properties:
                 relocation_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-82>
+                  x-parser-schema-id: <anonymous-schema-88>
                 site_code:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-83>
+                  x-parser-schema-id: <anonymous-schema-89>
                 sku:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-84>
+                  x-parser-schema-id: <anonymous-schema-90>
                 from_bin:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-85>
+                  x-parser-schema-id: <anonymous-schema-91>
                 to_bin:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-86>
+                  x-parser-schema-id: <anonymous-schema-92>
                 quantity:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-87>
+                  x-parser-schema-id: <anonymous-schema-93>
                 reason:
                   type: string
                   description: >-
                     Act only on REPLENISHMENT; SLOTTING, CONSOLIDATION, MANUAL
                     and any other value are ignored.
-                  x-parser-schema-id: <anonymous-schema-88>
+                  x-parser-schema-id: <anonymous-schema-94>
                 source_ref:
                   type: string
                   maxLength: 200
                   description: >-
                     The request id on a replenishment; "" or another reference
                     otherwise.
-                  x-parser-schema-id: <anonymous-schema-89>
+                  x-parser-schema-id: <anonymous-schema-95>
                 occurred_at:
                   type: string
                   format: date-time
                   description: Sent by the producer; this consumer does not read it.
-                  x-parser-schema-id: <anonymous-schema-90>
-              x-parser-schema-id: <anonymous-schema-81>
-          x-parser-schema-id: <anonymous-schema-80>
+                  x-parser-schema-id: <anonymous-schema-96>
+              x-parser-schema-id: <anonymous-schema-87>
+          x-parser-schema-id: <anonymous-schema-86>
       x-parser-schema-id: StockRelocatedEvent
     SlotAssignment:
       type: object
@@ -5343,11 +5645,11 @@ components:
       properties:
         sku:
           type: string
-          x-parser-schema-id: <anonymous-schema-98>
+          x-parser-schema-id: <anonymous-schema-104>
         slot:
           type: string
           description: The facility-layout location code of the forward slot.
-          x-parser-schema-id: <anonymous-schema-99>
+          x-parser-schema-id: <anonymous-schema-105>
       x-parser-schema-id: SlotAssignment
     SlotMove:
       type: object
@@ -5357,22 +5659,22 @@ components:
       properties:
         sku:
           type: string
-          x-parser-schema-id: <anonymous-schema-101>
+          x-parser-schema-id: <anonymous-schema-107>
         from_slot:
           type: string
           description: Omitted for an Assign.
-          x-parser-schema-id: <anonymous-schema-102>
+          x-parser-schema-id: <anonymous-schema-108>
         to_slot:
           type: string
           description: Omitted for a Vacate.
-          x-parser-schema-id: <anonymous-schema-103>
+          x-parser-schema-id: <anonymous-schema-109>
         kind:
           type: string
           enum:
             - Assign
             - Relocate
             - Vacate
-          x-parser-schema-id: <anonymous-schema-104>
+          x-parser-schema-id: <anonymous-schema-110>
       x-parser-schema-id: SlotMove
     SlotPlanApprovedEvent:
       allOf:
@@ -5430,18 +5732,18 @@ components:
               properties:
                 plan_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-93>
+                  x-parser-schema-id: <anonymous-schema-99>
                 site_id:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-94>
+                  x-parser-schema-id: <anonymous-schema-100>
                 approved_at:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-95>
+                  x-parser-schema-id: <anonymous-schema-101>
                 supersedes_plan_id:
                   type: string
                   description: Sent by the producer; this consumer does not read it.
-                  x-parser-schema-id: <anonymous-schema-96>
+                  x-parser-schema-id: <anonymous-schema-102>
                 assignments:
                   type: array
                   description: The FULL assignment map of the plan.
@@ -5453,13 +5755,13 @@ components:
                     properties:
                       sku:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-98>
+                        x-parser-schema-id: <anonymous-schema-104>
                       slot:
                         type: string
                         description: The facility-layout location code of the forward slot.
-                        x-parser-schema-id: <anonymous-schema-99>
+                        x-parser-schema-id: <anonymous-schema-105>
                     x-parser-schema-id: SlotAssignment
-                  x-parser-schema-id: <anonymous-schema-97>
+                  x-parser-schema-id: <anonymous-schema-103>
                 moves:
                   type: array
                   description: Sent by the producer; this consumer does not read it.
@@ -5471,26 +5773,26 @@ components:
                     properties:
                       sku:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-101>
+                        x-parser-schema-id: <anonymous-schema-107>
                       from_slot:
                         type: string
                         description: Omitted for an Assign.
-                        x-parser-schema-id: <anonymous-schema-102>
+                        x-parser-schema-id: <anonymous-schema-108>
                       to_slot:
                         type: string
                         description: Omitted for a Vacate.
-                        x-parser-schema-id: <anonymous-schema-103>
+                        x-parser-schema-id: <anonymous-schema-109>
                       kind:
                         type: string
                         enum:
                           - Assign
                           - Relocate
                           - Vacate
-                        x-parser-schema-id: <anonymous-schema-104>
+                        x-parser-schema-id: <anonymous-schema-110>
                     x-parser-schema-id: SlotMove
-                  x-parser-schema-id: <anonymous-schema-100>
-              x-parser-schema-id: <anonymous-schema-92>
-          x-parser-schema-id: <anonymous-schema-91>
+                  x-parser-schema-id: <anonymous-schema-106>
+              x-parser-schema-id: <anonymous-schema-98>
+          x-parser-schema-id: <anonymous-schema-97>
       x-parser-schema-id: SlotPlanApprovedEvent
     ZoneRegisteredEvent:
       allOf:
@@ -5547,28 +5849,28 @@ components:
               properties:
                 zoneId:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-107>
+                  x-parser-schema-id: <anonymous-schema-113>
                 siteCode:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-108>
+                  x-parser-schema-id: <anonymous-schema-114>
                 areaCode:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-109>
+                  x-parser-schema-id: <anonymous-schema-115>
                 zoneCode:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-110>
+                  x-parser-schema-id: <anonymous-schema-116>
                 temperatureClass:
                   type: string
                   enum:
                     - Ambient
                     - Chilled
                     - Frozen
-                  x-parser-schema-id: <anonymous-schema-111>
+                  x-parser-schema-id: <anonymous-schema-117>
                 hazmat:
                   type: boolean
-                  x-parser-schema-id: <anonymous-schema-112>
-              x-parser-schema-id: <anonymous-schema-106>
-          x-parser-schema-id: <anonymous-schema-105>
+                  x-parser-schema-id: <anonymous-schema-118>
+              x-parser-schema-id: <anonymous-schema-112>
+          x-parser-schema-id: <anonymous-schema-111>
       x-parser-schema-id: ZoneRegisteredEvent
     LocationSlotRegisteredEvent:
       allOf:
@@ -5624,37 +5926,37 @@ components:
               properties:
                 locationCode:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-115>
+                  x-parser-schema-id: <anonymous-schema-121>
                 aisleId:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-116>
+                  x-parser-schema-id: <anonymous-schema-122>
                 zoneId:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-117>
+                  x-parser-schema-id: <anonymous-schema-123>
                 locationType:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-118>
+                  x-parser-schema-id: <anonymous-schema-124>
                 role:
                   type: string
                   description: Absent means Storage.
-                  x-parser-schema-id: <anonymous-schema-119>
+                  x-parser-schema-id: <anonymous-schema-125>
                 dockFlow:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-120>
+                  x-parser-schema-id: <anonymous-schema-126>
                 activities:
                   type: array
                   items:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-122>
-                  x-parser-schema-id: <anonymous-schema-121>
+                    x-parser-schema-id: <anonymous-schema-128>
+                  x-parser-schema-id: <anonymous-schema-127>
                 maxWeightKg:
                   type: number
-                  x-parser-schema-id: <anonymous-schema-123>
+                  x-parser-schema-id: <anonymous-schema-129>
                 maxVolumeM3:
                   type: number
-                  x-parser-schema-id: <anonymous-schema-124>
-              x-parser-schema-id: <anonymous-schema-114>
-          x-parser-schema-id: <anonymous-schema-113>
+                  x-parser-schema-id: <anonymous-schema-130>
+              x-parser-schema-id: <anonymous-schema-120>
+          x-parser-schema-id: <anonymous-schema-119>
       x-parser-schema-id: LocationSlotRegisteredEvent
     LocationSlotDecommissionedEvent:
       allOf:
@@ -5709,9 +6011,9 @@ components:
               properties:
                 locationCode:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-127>
-              x-parser-schema-id: <anonymous-schema-126>
-          x-parser-schema-id: <anonymous-schema-125>
+                  x-parser-schema-id: <anonymous-schema-133>
+              x-parser-schema-id: <anonymous-schema-132>
+          x-parser-schema-id: <anonymous-schema-131>
       x-parser-schema-id: LocationSlotDecommissionedEvent
 x-parser-spec-parsed: true
 x-parser-api-version: 3

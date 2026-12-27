@@ -279,6 +279,32 @@ paths:
           $ref: '#/components/responses/InternalError'
       description: Returns the promise with its terms, witness path, revisions and judgement. A promise is never
         deleted; terminal states stay readable.
+  /promises/{promiseId}/later-days:
+    get:
+      tags:
+      - Promises
+      operationId: listLaterDays
+      x-pagination-exempt: view
+      summary: List the later days a promise's delivery could move to
+      description: 'A read for customer-ordering''s delivery change (ADR 0037): it writes and reserves nothing. Each
+        day is a local date of the delivery station, after the promised one and at most 7 days after today, with a
+        delivery wave that has room; the window is that of the first such wave of the day. The room is advisory.
+        days is empty when the promise is not CONFIRMED, is CONSOLIDATED, has no delivery wave (carrier hand-off or
+        NOMINAL), or was quoted to a pickup point (offers quoted before this route existed do not record that, so
+        the caller must exclude pickup orders itself).'
+      parameters:
+      - $ref: '#/components/parameters/PromiseId'
+      responses:
+        '200':
+          description: The later days, in date order. Possibly none.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LaterDays'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /promise-books:
     get:
       tags:
@@ -686,6 +712,45 @@ components:
         enum:
         - 'true'
   schemas:
+    LaterDays:
+      type: object
+      description: The later days a delivery could move to (ADR 0037).
+      required:
+      - days
+      properties:
+        days:
+          type: array
+          description: In date order; empty when the promise cannot be moved.
+          items:
+            $ref: '#/components/schemas/LaterDay'
+    LaterDay:
+      type: object
+      description: One later local day of the delivery station and the window of its wave.
+      required:
+      - deliveryDay
+      - windowStart
+      - windowEnd
+      - timeZone
+      properties:
+        deliveryDay:
+          type: string
+          format: date
+          description: The local date in timeZone.
+          example: '2026-10-24'
+        windowStart:
+          type: string
+          format: date-time
+          description: Start of the delivery window (UTC).
+          example: '2026-10-24T14:00:00Z'
+        windowEnd:
+          type: string
+          format: date-time
+          description: End of the delivery window (UTC).
+          example: '2026-10-24T18:00:00Z'
+        timeZone:
+          type: string
+          description: IANA time zone of the delivery station.
+          example: America/Chicago
     Problem:
       type: object
       description: RFC 9457 problem details.
@@ -1318,7 +1383,8 @@ components:
           description: 'Present while AT_RISK. One of NODE_UNSOURCEABLE, PACKAGE_EXCEPTION, INDUCTION_DEFERRED, DEPARTURE_CANCELLED,
             WAVE_CANCELLED, BOOKING_FAILED, BOOKING_MOVED, PREDICTED_LATE (a departure of the witness path is past its expected
             arrival with no arrival seen) or HOLD_LAPSED (the order was placed after the hold lapsed; the promise holds no capacity
-            until it is revised, ADR 0033). A PREDICTED_LATE promise whose late load arrives is CONFIRMED again by the next
+            until it is revised, ADR 0033) or DISRUPTION (a declared disruption makes the path miss its window; held, and cleared
+            when the window is reachable again, ADR 0038). A PREDICTED_LATE promise whose late load arrives is CONFIRMED again by the next
             late-risk sweep (PromiseRiskCleared, ADR 0034), unless it was already found unkeepable.'
     PromisePage:
       type: object
@@ -1482,6 +1548,13 @@ components:
           maximum: 2880
           description: Cap of a segment's buffer in minutes; 0 switches the buffer off and keeps the confidence
             (ADR 0020). Default 720 only when the field is omitted.
+        disruptions:
+          type: string
+          enum:
+          - 'off'
+          - apply
+          description: Whether declared disruptions delay quotes and flag promises (ADR 0038). Default off when omitted;
+            a publish is a whole document, so omitting it switches them off.
         orderDeadlines:
           type: array
           maxItems: 200
@@ -1583,6 +1656,11 @@ components:
           maximum: 2880
           description: Cap of a segment's buffer in minutes; 0 switches the buffer off and keeps the confidence
             (ADR 0020).
+        disruptions:
+          type: string
+          enum:
+          - apply
+          description: Present only when declared disruptions apply (ADR 0038); absent means off.
         orderDeadlines:
           type: array
           items:

@@ -51,8 +51,9 @@ info:
     republishes the same `id`). The types are catalogued in ADR 0004.
 
 
-    **Consumed.** Eighteen types from five producers (ADR 0003, ADR 0005, ADR
-    0014): seller-inbound `InboundShipmentLabelled`, `InboundShipmentShipped`,
+    **Consumed.** Nineteen types from six producers (ADR 0003, ADR 0005, ADR
+    0014, ADR 0020): partner-onboarding `PartnerApplicationApproved`;
+    seller-inbound `InboundShipmentLabelled`, `InboundShipmentShipped`,
     `InboundShipmentReceived`; offer-availability
     `CatalogItemPackagingDeclared`, `CatalogItemPackLevelRetired`; node-topology
     `NodeRegistered`, `NodeOperationalProfileDeclared`,
@@ -1905,10 +1906,14 @@ channels:
   nodeTopologyEvents:
     address: retailnetwork.node-topology.events
     title: node-topology integration topic
-    description: |
+    description: >
       This service's integration topic. Written by the outbox relay; key =
-      subject (nodeId, laneId, postalPrefix or regionId). Every message carries
+
+      subject (nodeId, laneId, postalPrefix, regionId or disruptionId). Every
+      message carries
+
       the CloudEvents content-type header. Dispatch on the full `type`, ignore
+
       unknown types, dedupe on `id`.
     messages:
       node-topology-NodeRegistered:
@@ -3295,6 +3300,127 @@ channels:
         x-parser-unique-object-id: customer-returns-ReturnCancelled
     x-eventcatalog-channel-version: 1.0.0
     x-parser-unique-object-id: customerReturnsEvents
+  partnerOnboardingEvents:
+    address: retailnetwork.partner-onboarding.events
+    title: partner-onboarding integration topic
+    description: >-
+      Written by the outbox relay; key = applicationId, so one application stays
+      on one partition and in order.
+    messages:
+      partner-onboarding-PartnerApplicationApproved:
+        name: PartnerApplicationApproved
+        title: PartnerApplicationApproved
+        summary: >-
+          A partner application was approved; with the VENDOR lane this context
+          onboards the vendor account.
+        description: >-
+          Consumed from partner-onboarding. `type` =
+          `com.retailnetwork.partner.partner-onboarding.partnerapplication.PartnerApplicationApproved`;
+          subject = `applicationId`. Only the listed `data` fields are relied
+          on; unknown fields are ignored.
+        contentType: application/cloudevents+json
+        tags:
+          - name: vendor-connectivity
+        payload:
+          allOf:
+            - type: object
+              required:
+                - specversion
+                - id
+                - source
+                - type
+                - subject
+                - time
+                - datacontenttype
+                - dataschema
+                - data
+              properties:
+                specversion:
+                  type: string
+                  const: '1.0'
+                  x-parser-schema-id: <anonymous-schema-1>
+                id:
+                  type: string
+                  format: uuid
+                  x-parser-schema-id: <anonymous-schema-2>
+                source:
+                  type: string
+                  const: /retailnetwork/vendor-connectivity
+                  x-parser-schema-id: <anonymous-schema-3>
+                type:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-4>
+                subject:
+                  type: string
+                  description: The aggregate root id.
+                  x-parser-schema-id: <anonymous-schema-5>
+                time:
+                  type: string
+                  format: date-time
+                  x-parser-schema-id: <anonymous-schema-6>
+                datacontenttype:
+                  type: string
+                  const: application/json
+                  x-parser-schema-id: <anonymous-schema-7>
+                dataschema:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-8>
+              description: >-
+                Published envelope. Consumed envelopes have the same attributes
+                with the producer's `source`.
+              x-parser-schema-id: CloudEventEnvelope
+            - type: object
+              properties:
+                data:
+                  type: object
+                  required:
+                    - partnerId
+                    - legalName
+                    - lanes
+                  properties:
+                    applicationId:
+                      type: string
+                      description: Not relied on.
+                      x-parser-schema-id: <anonymous-schema-229>
+                    partnerId:
+                      type: string
+                      pattern: ^[A-Za-z0-9._-]{1,64}$
+                      description: >-
+                        The vendorId of the account. This context additionally
+                        requires it to start with a letter or a digit (ADR
+                        0020).
+                      x-parser-schema-id: <anonymous-schema-230>
+                    legalName:
+                      type: string
+                      maxLength: 120
+                      x-parser-schema-id: <anonymous-schema-231>
+                    lanes:
+                      type: array
+                      minItems: 1
+                      items:
+                        type: string
+                        enum:
+                          - SELLER
+                          - VENDOR
+                        x-parser-schema-id: <anonymous-schema-233>
+                      x-parser-schema-id: <anonymous-schema-232>
+                    ackWindowMinutes:
+                      type: integer
+                      minimum: 60
+                      maximum: 1440
+                      description: Present with the VENDOR lane, absent without it.
+                      x-parser-schema-id: <anonymous-schema-234>
+                    approvedAt:
+                      type: string
+                      format: date-time
+                      description: Not relied on.
+                      x-parser-schema-id: <anonymous-schema-235>
+                  x-parser-schema-id: <anonymous-schema-228>
+              x-parser-schema-id: <anonymous-schema-227>
+          x-parser-schema-id: PartnerApplicationApprovedEvent
+        x-parser-unique-object-id: partner-onboarding-PartnerApplicationApproved
+    x-eventcatalog-channel-version: 1.0.0
+    x-parser-unique-object-id: partnerOnboardingEvents
   orderSourcingEvents:
     address: retailnetwork.order-sourcing.events
     title: order-sourcing integration topic
@@ -3386,24 +3512,24 @@ channels:
                   properties:
                     assignmentId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-229>
+                      x-parser-schema-id: <anonymous-schema-238>
                     releaseNo:
                       type: integer
                       minimum: 1
-                      x-parser-schema-id: <anonymous-schema-230>
+                      x-parser-schema-id: <anonymous-schema-239>
                     orderId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-231>
+                      x-parser-schema-id: <anonymous-schema-240>
                     groupNo:
                       type: integer
-                      x-parser-schema-id: <anonymous-schema-232>
+                      x-parser-schema-id: <anonymous-schema-241>
                     nodeId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-233>
+                      x-parser-schema-id: <anonymous-schema-242>
                     requiredShipBy:
                       type: string
                       format: date-time
-                      x-parser-schema-id: <anonymous-schema-234>
+                      x-parser-schema-id: <anonymous-schema-243>
                     tier:
                       type: string
                       enum:
@@ -3411,7 +3537,7 @@ channels:
                         - NEXT_DAY
                         - TWO_DAY
                         - STANDARD
-                      x-parser-schema-id: <anonymous-schema-235>
+                      x-parser-schema-id: <anonymous-schema-244>
                     lines:
                       type: array
                       minItems: 1
@@ -3423,22 +3549,22 @@ channels:
                         properties:
                           listingId:
                             type: string
-                            x-parser-schema-id: <anonymous-schema-238>
+                            x-parser-schema-id: <anonymous-schema-247>
                           quantity:
                             type: integer
                             minimum: 1
-                            x-parser-schema-id: <anonymous-schema-239>
+                            x-parser-schema-id: <anonymous-schema-248>
                           ownerRef:
                             type: string
                             description: >-
                               Optional. The owner of the stock to pick (the
                               seller's ownerRef); absent means operator-owned
                               stock (ADR 0012).
-                            x-parser-schema-id: <anonymous-schema-240>
-                        x-parser-schema-id: <anonymous-schema-237>
-                      x-parser-schema-id: <anonymous-schema-236>
-                  x-parser-schema-id: <anonymous-schema-228>
-              x-parser-schema-id: <anonymous-schema-227>
+                            x-parser-schema-id: <anonymous-schema-249>
+                        x-parser-schema-id: <anonymous-schema-246>
+                      x-parser-schema-id: <anonymous-schema-245>
+                  x-parser-schema-id: <anonymous-schema-237>
+              x-parser-schema-id: <anonymous-schema-236>
           x-parser-schema-id: FulfillmentReleasedToNodeEvent
         x-parser-unique-object-id: order-sourcing-FulfillmentReleasedToNode
       order-sourcing-FulfillmentCancelled:
@@ -3512,12 +3638,12 @@ channels:
                   properties:
                     assignmentId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-243>
+                      x-parser-schema-id: <anonymous-schema-252>
                     reason:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-244>
-                  x-parser-schema-id: <anonymous-schema-242>
-              x-parser-schema-id: <anonymous-schema-241>
+                      x-parser-schema-id: <anonymous-schema-253>
+                  x-parser-schema-id: <anonymous-schema-251>
+              x-parser-schema-id: <anonymous-schema-250>
           x-parser-schema-id: FulfillmentCancelledEvent
         x-parser-unique-object-id: order-sourcing-FulfillmentCancelled
       order-sourcing-FulfillmentReleaseWithdrawn:
@@ -3597,32 +3723,32 @@ channels:
                     assignmentId:
                       type: string
                       description: The carrier's assignment id.
-                      x-parser-schema-id: <anonymous-schema-247>
+                      x-parser-schema-id: <anonymous-schema-256>
                     releaseNo:
                       type: integer
                       minimum: 1
-                      x-parser-schema-id: <anonymous-schema-248>
+                      x-parser-schema-id: <anonymous-schema-257>
                     orderId:
                       type: string
                       description: The carrier's order id. Not relied on.
-                      x-parser-schema-id: <anonymous-schema-249>
+                      x-parser-schema-id: <anonymous-schema-258>
                     groupNo:
                       type: integer
                       description: The carrier's group number. Not relied on.
-                      x-parser-schema-id: <anonymous-schema-250>
+                      x-parser-schema-id: <anonymous-schema-259>
                     reason:
                       type: string
                       description: >-
                         Today `PROMISE_REVISED` only; carried into the cancel
                         reason as an opaque string.
-                      x-parser-schema-id: <anonymous-schema-251>
+                      x-parser-schema-id: <anonymous-schema-260>
                     withdrawnAt:
                       type: string
                       format: date-time
                       description: Not relied on.
-                      x-parser-schema-id: <anonymous-schema-252>
-                  x-parser-schema-id: <anonymous-schema-246>
-              x-parser-schema-id: <anonymous-schema-245>
+                      x-parser-schema-id: <anonymous-schema-261>
+                  x-parser-schema-id: <anonymous-schema-255>
+              x-parser-schema-id: <anonymous-schema-254>
           x-parser-schema-id: FulfillmentReleaseWithdrawnEvent
         x-parser-unique-object-id: order-sourcing-FulfillmentReleaseWithdrawn
       order-sourcing-FulfillmentCancelRequested:
@@ -3707,27 +3833,27 @@ channels:
                   properties:
                     assignmentId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-255>
+                      x-parser-schema-id: <anonymous-schema-264>
                     releaseNo:
                       type: integer
                       minimum: 1
-                      x-parser-schema-id: <anonymous-schema-256>
+                      x-parser-schema-id: <anonymous-schema-265>
                     orderId:
                       type: string
                       description: Not relied on.
-                      x-parser-schema-id: <anonymous-schema-257>
+                      x-parser-schema-id: <anonymous-schema-266>
                     groupNo:
                       type: integer
                       description: Not relied on.
-                      x-parser-schema-id: <anonymous-schema-258>
+                      x-parser-schema-id: <anonymous-schema-267>
                     reason:
                       type: string
                       description: >-
                         Optional here; when the ISSUED order is cancelled it
                         becomes the cancel reason `cancel requested: <reason>`.
-                      x-parser-schema-id: <anonymous-schema-259>
-                  x-parser-schema-id: <anonymous-schema-254>
-              x-parser-schema-id: <anonymous-schema-253>
+                      x-parser-schema-id: <anonymous-schema-268>
+                  x-parser-schema-id: <anonymous-schema-263>
+              x-parser-schema-id: <anonymous-schema-262>
           x-parser-schema-id: FulfillmentCancelRequestedEvent
         x-parser-unique-object-id: order-sourcing-FulfillmentCancelRequested
     x-eventcatalog-channel-version: 1.0.0
@@ -7967,6 +8093,252 @@ operations:
           x-parser-schema-id: ReturnCancelledEvent
         x-parser-unique-object-id: customer-returns-ReturnCancelled
     x-parser-unique-object-id: receiveCustomerReturnsEvents
+  receivePartnerOnboardingEvents:
+    action: receive
+    title: Receive partner-onboarding events
+    summary: Receive the approved partner applications that ask for a vendor account.
+    description: >-
+      Consumes PartnerApplicationApproved (Conformist). With the `VENDOR` lane
+      it onboards the vendor account `partnerId` named `legalName` with
+      `ackWindowMinutes` and publishes VendorOnboarded, inbox claim, account and
+      outbox row in one transaction. An existing account is left unchanged. Data
+      this context refuses goes to the dead-letter topic (ADR 0020).
+    tags:
+      - name: vendor-connectivity
+    channel:
+      address: retailnetwork.partner-onboarding.events
+      title: partner-onboarding integration topic
+      description: >-
+        Written by the outbox relay; key = applicationId, so one application
+        stays on one partition and in order.
+      messages:
+        partner-onboarding-PartnerApplicationApproved:
+          name: PartnerApplicationApproved
+          title: PartnerApplicationApproved
+          summary: >-
+            A partner application was approved; with the VENDOR lane this
+            context onboards the vendor account.
+          description: >-
+            Consumed from partner-onboarding. `type` =
+            `com.retailnetwork.partner.partner-onboarding.partnerapplication.PartnerApplicationApproved`;
+            subject = `applicationId`. Only the listed `data` fields are relied
+            on; unknown fields are ignored.
+          contentType: application/cloudevents+json
+          tags:
+            - name: vendor-connectivity
+          payload:
+            allOf:
+              - type: object
+                required:
+                  - specversion
+                  - id
+                  - source
+                  - type
+                  - subject
+                  - time
+                  - datacontenttype
+                  - dataschema
+                  - data
+                properties:
+                  specversion:
+                    type: string
+                    const: '1.0'
+                    x-parser-schema-id: <anonymous-schema-1>
+                  id:
+                    type: string
+                    format: uuid
+                    x-parser-schema-id: <anonymous-schema-2>
+                  source:
+                    type: string
+                    const: /retailnetwork/vendor-connectivity
+                    x-parser-schema-id: <anonymous-schema-3>
+                  type:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-4>
+                  subject:
+                    type: string
+                    description: The aggregate root id.
+                    x-parser-schema-id: <anonymous-schema-5>
+                  time:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-6>
+                  datacontenttype:
+                    type: string
+                    const: application/json
+                    x-parser-schema-id: <anonymous-schema-7>
+                  dataschema:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-8>
+                description: >-
+                  Published envelope. Consumed envelopes have the same
+                  attributes with the producer's `source`.
+                x-parser-schema-id: CloudEventEnvelope
+              - type: object
+                properties:
+                  data:
+                    type: object
+                    required:
+                      - partnerId
+                      - legalName
+                      - lanes
+                    properties:
+                      applicationId:
+                        type: string
+                        description: Not relied on.
+                        x-parser-schema-id: <anonymous-schema-229>
+                      partnerId:
+                        type: string
+                        pattern: ^[A-Za-z0-9._-]{1,64}$
+                        description: >-
+                          The vendorId of the account. This context additionally
+                          requires it to start with a letter or a digit (ADR
+                          0020).
+                        x-parser-schema-id: <anonymous-schema-230>
+                      legalName:
+                        type: string
+                        maxLength: 120
+                        x-parser-schema-id: <anonymous-schema-231>
+                      lanes:
+                        type: array
+                        minItems: 1
+                        items:
+                          type: string
+                          enum:
+                            - SELLER
+                            - VENDOR
+                          x-parser-schema-id: <anonymous-schema-233>
+                        x-parser-schema-id: <anonymous-schema-232>
+                      ackWindowMinutes:
+                        type: integer
+                        minimum: 60
+                        maximum: 1440
+                        description: Present with the VENDOR lane, absent without it.
+                        x-parser-schema-id: <anonymous-schema-234>
+                      approvedAt:
+                        type: string
+                        format: date-time
+                        description: Not relied on.
+                        x-parser-schema-id: <anonymous-schema-235>
+                    x-parser-schema-id: <anonymous-schema-228>
+                x-parser-schema-id: <anonymous-schema-227>
+            x-parser-schema-id: PartnerApplicationApprovedEvent
+          x-parser-unique-object-id: partner-onboarding-PartnerApplicationApproved
+      x-eventcatalog-channel-version: 1.0.0
+      x-parser-unique-object-id: partnerOnboardingEvents
+    messages:
+      - name: PartnerApplicationApproved
+        title: PartnerApplicationApproved
+        summary: >-
+          A partner application was approved; with the VENDOR lane this context
+          onboards the vendor account.
+        description: >-
+          Consumed from partner-onboarding. `type` =
+          `com.retailnetwork.partner.partner-onboarding.partnerapplication.PartnerApplicationApproved`;
+          subject = `applicationId`. Only the listed `data` fields are relied
+          on; unknown fields are ignored.
+        contentType: application/cloudevents+json
+        tags:
+          - name: vendor-connectivity
+        payload:
+          allOf:
+            - type: object
+              required:
+                - specversion
+                - id
+                - source
+                - type
+                - subject
+                - time
+                - datacontenttype
+                - dataschema
+                - data
+              properties:
+                specversion:
+                  type: string
+                  const: '1.0'
+                  x-parser-schema-id: <anonymous-schema-1>
+                id:
+                  type: string
+                  format: uuid
+                  x-parser-schema-id: <anonymous-schema-2>
+                source:
+                  type: string
+                  const: /retailnetwork/vendor-connectivity
+                  x-parser-schema-id: <anonymous-schema-3>
+                type:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-4>
+                subject:
+                  type: string
+                  description: The aggregate root id.
+                  x-parser-schema-id: <anonymous-schema-5>
+                time:
+                  type: string
+                  format: date-time
+                  x-parser-schema-id: <anonymous-schema-6>
+                datacontenttype:
+                  type: string
+                  const: application/json
+                  x-parser-schema-id: <anonymous-schema-7>
+                dataschema:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-8>
+              description: >-
+                Published envelope. Consumed envelopes have the same attributes
+                with the producer's `source`.
+              x-parser-schema-id: CloudEventEnvelope
+            - type: object
+              properties:
+                data:
+                  type: object
+                  required:
+                    - partnerId
+                    - legalName
+                    - lanes
+                  properties:
+                    applicationId:
+                      type: string
+                      description: Not relied on.
+                      x-parser-schema-id: <anonymous-schema-229>
+                    partnerId:
+                      type: string
+                      pattern: ^[A-Za-z0-9._-]{1,64}$
+                      description: >-
+                        The vendorId of the account. This context additionally
+                        requires it to start with a letter or a digit (ADR
+                        0020).
+                      x-parser-schema-id: <anonymous-schema-230>
+                    legalName:
+                      type: string
+                      maxLength: 120
+                      x-parser-schema-id: <anonymous-schema-231>
+                    lanes:
+                      type: array
+                      minItems: 1
+                      items:
+                        type: string
+                        enum:
+                          - SELLER
+                          - VENDOR
+                        x-parser-schema-id: <anonymous-schema-233>
+                      x-parser-schema-id: <anonymous-schema-232>
+                    ackWindowMinutes:
+                      type: integer
+                      minimum: 60
+                      maximum: 1440
+                      description: Present with the VENDOR lane, absent without it.
+                      x-parser-schema-id: <anonymous-schema-234>
+                    approvedAt:
+                      type: string
+                      format: date-time
+                      description: Not relied on.
+                      x-parser-schema-id: <anonymous-schema-235>
+                  x-parser-schema-id: <anonymous-schema-228>
+              x-parser-schema-id: <anonymous-schema-227>
+          x-parser-schema-id: PartnerApplicationApprovedEvent
+        x-parser-unique-object-id: partner-onboarding-PartnerApplicationApproved
+    x-parser-unique-object-id: receivePartnerOnboardingEvents
   receiveNodeTopologyEvents:
     action: receive
     title: Receive node-topology events
@@ -7983,8 +8355,8 @@ operations:
       description: >
         This service's integration topic. Written by the outbox relay; key =
 
-        subject (nodeId, laneId, postalPrefix or regionId). Every message
-        carries
+        subject (nodeId, laneId, postalPrefix, regionId or disruptionId). Every
+        message carries
 
         the CloudEvents content-type header. Dispatch on the full `type`, ignore
 
@@ -10196,24 +10568,24 @@ operations:
                     properties:
                       assignmentId:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-229>
+                        x-parser-schema-id: <anonymous-schema-238>
                       releaseNo:
                         type: integer
                         minimum: 1
-                        x-parser-schema-id: <anonymous-schema-230>
+                        x-parser-schema-id: <anonymous-schema-239>
                       orderId:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-231>
+                        x-parser-schema-id: <anonymous-schema-240>
                       groupNo:
                         type: integer
-                        x-parser-schema-id: <anonymous-schema-232>
+                        x-parser-schema-id: <anonymous-schema-241>
                       nodeId:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-233>
+                        x-parser-schema-id: <anonymous-schema-242>
                       requiredShipBy:
                         type: string
                         format: date-time
-                        x-parser-schema-id: <anonymous-schema-234>
+                        x-parser-schema-id: <anonymous-schema-243>
                       tier:
                         type: string
                         enum:
@@ -10221,7 +10593,7 @@ operations:
                           - NEXT_DAY
                           - TWO_DAY
                           - STANDARD
-                        x-parser-schema-id: <anonymous-schema-235>
+                        x-parser-schema-id: <anonymous-schema-244>
                       lines:
                         type: array
                         minItems: 1
@@ -10233,22 +10605,22 @@ operations:
                           properties:
                             listingId:
                               type: string
-                              x-parser-schema-id: <anonymous-schema-238>
+                              x-parser-schema-id: <anonymous-schema-247>
                             quantity:
                               type: integer
                               minimum: 1
-                              x-parser-schema-id: <anonymous-schema-239>
+                              x-parser-schema-id: <anonymous-schema-248>
                             ownerRef:
                               type: string
                               description: >-
                                 Optional. The owner of the stock to pick (the
                                 seller's ownerRef); absent means operator-owned
                                 stock (ADR 0012).
-                              x-parser-schema-id: <anonymous-schema-240>
-                          x-parser-schema-id: <anonymous-schema-237>
-                        x-parser-schema-id: <anonymous-schema-236>
-                    x-parser-schema-id: <anonymous-schema-228>
-                x-parser-schema-id: <anonymous-schema-227>
+                              x-parser-schema-id: <anonymous-schema-249>
+                          x-parser-schema-id: <anonymous-schema-246>
+                        x-parser-schema-id: <anonymous-schema-245>
+                    x-parser-schema-id: <anonymous-schema-237>
+                x-parser-schema-id: <anonymous-schema-236>
             x-parser-schema-id: FulfillmentReleasedToNodeEvent
           x-parser-unique-object-id: order-sourcing-FulfillmentReleasedToNode
         order-sourcing-FulfillmentCancelled:
@@ -10322,12 +10694,12 @@ operations:
                     properties:
                       assignmentId:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-243>
+                        x-parser-schema-id: <anonymous-schema-252>
                       reason:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-244>
-                    x-parser-schema-id: <anonymous-schema-242>
-                x-parser-schema-id: <anonymous-schema-241>
+                        x-parser-schema-id: <anonymous-schema-253>
+                    x-parser-schema-id: <anonymous-schema-251>
+                x-parser-schema-id: <anonymous-schema-250>
             x-parser-schema-id: FulfillmentCancelledEvent
           x-parser-unique-object-id: order-sourcing-FulfillmentCancelled
         order-sourcing-FulfillmentReleaseWithdrawn:
@@ -10407,32 +10779,32 @@ operations:
                       assignmentId:
                         type: string
                         description: The carrier's assignment id.
-                        x-parser-schema-id: <anonymous-schema-247>
+                        x-parser-schema-id: <anonymous-schema-256>
                       releaseNo:
                         type: integer
                         minimum: 1
-                        x-parser-schema-id: <anonymous-schema-248>
+                        x-parser-schema-id: <anonymous-schema-257>
                       orderId:
                         type: string
                         description: The carrier's order id. Not relied on.
-                        x-parser-schema-id: <anonymous-schema-249>
+                        x-parser-schema-id: <anonymous-schema-258>
                       groupNo:
                         type: integer
                         description: The carrier's group number. Not relied on.
-                        x-parser-schema-id: <anonymous-schema-250>
+                        x-parser-schema-id: <anonymous-schema-259>
                       reason:
                         type: string
                         description: >-
                           Today `PROMISE_REVISED` only; carried into the cancel
                           reason as an opaque string.
-                        x-parser-schema-id: <anonymous-schema-251>
+                        x-parser-schema-id: <anonymous-schema-260>
                       withdrawnAt:
                         type: string
                         format: date-time
                         description: Not relied on.
-                        x-parser-schema-id: <anonymous-schema-252>
-                    x-parser-schema-id: <anonymous-schema-246>
-                x-parser-schema-id: <anonymous-schema-245>
+                        x-parser-schema-id: <anonymous-schema-261>
+                    x-parser-schema-id: <anonymous-schema-255>
+                x-parser-schema-id: <anonymous-schema-254>
             x-parser-schema-id: FulfillmentReleaseWithdrawnEvent
           x-parser-unique-object-id: order-sourcing-FulfillmentReleaseWithdrawn
         order-sourcing-FulfillmentCancelRequested:
@@ -10517,28 +10889,28 @@ operations:
                     properties:
                       assignmentId:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-255>
+                        x-parser-schema-id: <anonymous-schema-264>
                       releaseNo:
                         type: integer
                         minimum: 1
-                        x-parser-schema-id: <anonymous-schema-256>
+                        x-parser-schema-id: <anonymous-schema-265>
                       orderId:
                         type: string
                         description: Not relied on.
-                        x-parser-schema-id: <anonymous-schema-257>
+                        x-parser-schema-id: <anonymous-schema-266>
                       groupNo:
                         type: integer
                         description: Not relied on.
-                        x-parser-schema-id: <anonymous-schema-258>
+                        x-parser-schema-id: <anonymous-schema-267>
                       reason:
                         type: string
                         description: >-
                           Optional here; when the ISSUED order is cancelled it
                           becomes the cancel reason `cancel requested:
                           <reason>`.
-                        x-parser-schema-id: <anonymous-schema-259>
-                    x-parser-schema-id: <anonymous-schema-254>
-                x-parser-schema-id: <anonymous-schema-253>
+                        x-parser-schema-id: <anonymous-schema-268>
+                    x-parser-schema-id: <anonymous-schema-263>
+                x-parser-schema-id: <anonymous-schema-262>
             x-parser-schema-id: FulfillmentCancelRequestedEvent
           x-parser-unique-object-id: order-sourcing-FulfillmentCancelRequested
       x-eventcatalog-channel-version: 1.0.0
@@ -10625,24 +10997,24 @@ operations:
                   properties:
                     assignmentId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-229>
+                      x-parser-schema-id: <anonymous-schema-238>
                     releaseNo:
                       type: integer
                       minimum: 1
-                      x-parser-schema-id: <anonymous-schema-230>
+                      x-parser-schema-id: <anonymous-schema-239>
                     orderId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-231>
+                      x-parser-schema-id: <anonymous-schema-240>
                     groupNo:
                       type: integer
-                      x-parser-schema-id: <anonymous-schema-232>
+                      x-parser-schema-id: <anonymous-schema-241>
                     nodeId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-233>
+                      x-parser-schema-id: <anonymous-schema-242>
                     requiredShipBy:
                       type: string
                       format: date-time
-                      x-parser-schema-id: <anonymous-schema-234>
+                      x-parser-schema-id: <anonymous-schema-243>
                     tier:
                       type: string
                       enum:
@@ -10650,7 +11022,7 @@ operations:
                         - NEXT_DAY
                         - TWO_DAY
                         - STANDARD
-                      x-parser-schema-id: <anonymous-schema-235>
+                      x-parser-schema-id: <anonymous-schema-244>
                     lines:
                       type: array
                       minItems: 1
@@ -10662,22 +11034,22 @@ operations:
                         properties:
                           listingId:
                             type: string
-                            x-parser-schema-id: <anonymous-schema-238>
+                            x-parser-schema-id: <anonymous-schema-247>
                           quantity:
                             type: integer
                             minimum: 1
-                            x-parser-schema-id: <anonymous-schema-239>
+                            x-parser-schema-id: <anonymous-schema-248>
                           ownerRef:
                             type: string
                             description: >-
                               Optional. The owner of the stock to pick (the
                               seller's ownerRef); absent means operator-owned
                               stock (ADR 0012).
-                            x-parser-schema-id: <anonymous-schema-240>
-                        x-parser-schema-id: <anonymous-schema-237>
-                      x-parser-schema-id: <anonymous-schema-236>
-                  x-parser-schema-id: <anonymous-schema-228>
-              x-parser-schema-id: <anonymous-schema-227>
+                            x-parser-schema-id: <anonymous-schema-249>
+                        x-parser-schema-id: <anonymous-schema-246>
+                      x-parser-schema-id: <anonymous-schema-245>
+                  x-parser-schema-id: <anonymous-schema-237>
+              x-parser-schema-id: <anonymous-schema-236>
           x-parser-schema-id: FulfillmentReleasedToNodeEvent
         x-parser-unique-object-id: order-sourcing-FulfillmentReleasedToNode
       - name: FulfillmentCancelled
@@ -10750,12 +11122,12 @@ operations:
                   properties:
                     assignmentId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-243>
+                      x-parser-schema-id: <anonymous-schema-252>
                     reason:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-244>
-                  x-parser-schema-id: <anonymous-schema-242>
-              x-parser-schema-id: <anonymous-schema-241>
+                      x-parser-schema-id: <anonymous-schema-253>
+                  x-parser-schema-id: <anonymous-schema-251>
+              x-parser-schema-id: <anonymous-schema-250>
           x-parser-schema-id: FulfillmentCancelledEvent
         x-parser-unique-object-id: order-sourcing-FulfillmentCancelled
       - name: FulfillmentReleaseWithdrawn
@@ -10834,32 +11206,32 @@ operations:
                     assignmentId:
                       type: string
                       description: The carrier's assignment id.
-                      x-parser-schema-id: <anonymous-schema-247>
+                      x-parser-schema-id: <anonymous-schema-256>
                     releaseNo:
                       type: integer
                       minimum: 1
-                      x-parser-schema-id: <anonymous-schema-248>
+                      x-parser-schema-id: <anonymous-schema-257>
                     orderId:
                       type: string
                       description: The carrier's order id. Not relied on.
-                      x-parser-schema-id: <anonymous-schema-249>
+                      x-parser-schema-id: <anonymous-schema-258>
                     groupNo:
                       type: integer
                       description: The carrier's group number. Not relied on.
-                      x-parser-schema-id: <anonymous-schema-250>
+                      x-parser-schema-id: <anonymous-schema-259>
                     reason:
                       type: string
                       description: >-
                         Today `PROMISE_REVISED` only; carried into the cancel
                         reason as an opaque string.
-                      x-parser-schema-id: <anonymous-schema-251>
+                      x-parser-schema-id: <anonymous-schema-260>
                     withdrawnAt:
                       type: string
                       format: date-time
                       description: Not relied on.
-                      x-parser-schema-id: <anonymous-schema-252>
-                  x-parser-schema-id: <anonymous-schema-246>
-              x-parser-schema-id: <anonymous-schema-245>
+                      x-parser-schema-id: <anonymous-schema-261>
+                  x-parser-schema-id: <anonymous-schema-255>
+              x-parser-schema-id: <anonymous-schema-254>
           x-parser-schema-id: FulfillmentReleaseWithdrawnEvent
         x-parser-unique-object-id: order-sourcing-FulfillmentReleaseWithdrawn
       - name: FulfillmentCancelRequested
@@ -10943,27 +11315,27 @@ operations:
                   properties:
                     assignmentId:
                       type: string
-                      x-parser-schema-id: <anonymous-schema-255>
+                      x-parser-schema-id: <anonymous-schema-264>
                     releaseNo:
                       type: integer
                       minimum: 1
-                      x-parser-schema-id: <anonymous-schema-256>
+                      x-parser-schema-id: <anonymous-schema-265>
                     orderId:
                       type: string
                       description: Not relied on.
-                      x-parser-schema-id: <anonymous-schema-257>
+                      x-parser-schema-id: <anonymous-schema-266>
                     groupNo:
                       type: integer
                       description: Not relied on.
-                      x-parser-schema-id: <anonymous-schema-258>
+                      x-parser-schema-id: <anonymous-schema-267>
                     reason:
                       type: string
                       description: >-
                         Optional here; when the ISSUED order is cancelled it
                         becomes the cancel reason `cancel requested: <reason>`.
-                      x-parser-schema-id: <anonymous-schema-259>
-                  x-parser-schema-id: <anonymous-schema-254>
-              x-parser-schema-id: <anonymous-schema-253>
+                      x-parser-schema-id: <anonymous-schema-268>
+                  x-parser-schema-id: <anonymous-schema-263>
+              x-parser-schema-id: <anonymous-schema-262>
           x-parser-schema-id: FulfillmentCancelRequestedEvent
         x-parser-unique-object-id: order-sourcing-FulfillmentCancelRequested
     x-parser-unique-object-id: receiveOrderSourcingEvents
@@ -13415,6 +13787,117 @@ components:
             x-parser-schema-id: <anonymous-schema-222>
         x-parser-schema-id: ReturnCancelledEvent
       x-parser-unique-object-id: customer-returns-ReturnCancelled
+    partner-onboarding-PartnerApplicationApproved:
+      name: PartnerApplicationApproved
+      title: PartnerApplicationApproved
+      summary: >-
+        A partner application was approved; with the VENDOR lane this context
+        onboards the vendor account.
+      description: >-
+        Consumed from partner-onboarding. `type` =
+        `com.retailnetwork.partner.partner-onboarding.partnerapplication.PartnerApplicationApproved`;
+        subject = `applicationId`. Only the listed `data` fields are relied on;
+        unknown fields are ignored.
+      contentType: application/cloudevents+json
+      tags:
+        - name: vendor-connectivity
+      payload:
+        allOf:
+          - type: object
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                format: uuid
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                const: /retailnetwork/vendor-connectivity
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                description: The aggregate root id.
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                x-parser-schema-id: <anonymous-schema-8>
+            description: >-
+              Published envelope. Consumed envelopes have the same attributes
+              with the producer's `source`.
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            properties:
+              data:
+                type: object
+                required:
+                  - partnerId
+                  - legalName
+                  - lanes
+                properties:
+                  applicationId:
+                    type: string
+                    description: Not relied on.
+                    x-parser-schema-id: <anonymous-schema-229>
+                  partnerId:
+                    type: string
+                    pattern: ^[A-Za-z0-9._-]{1,64}$
+                    description: >-
+                      The vendorId of the account. This context additionally
+                      requires it to start with a letter or a digit (ADR 0020).
+                    x-parser-schema-id: <anonymous-schema-230>
+                  legalName:
+                    type: string
+                    maxLength: 120
+                    x-parser-schema-id: <anonymous-schema-231>
+                  lanes:
+                    type: array
+                    minItems: 1
+                    items:
+                      type: string
+                      enum:
+                        - SELLER
+                        - VENDOR
+                      x-parser-schema-id: <anonymous-schema-233>
+                    x-parser-schema-id: <anonymous-schema-232>
+                  ackWindowMinutes:
+                    type: integer
+                    minimum: 60
+                    maximum: 1440
+                    description: Present with the VENDOR lane, absent without it.
+                    x-parser-schema-id: <anonymous-schema-234>
+                  approvedAt:
+                    type: string
+                    format: date-time
+                    description: Not relied on.
+                    x-parser-schema-id: <anonymous-schema-235>
+                x-parser-schema-id: <anonymous-schema-228>
+            x-parser-schema-id: <anonymous-schema-227>
+        x-parser-schema-id: PartnerApplicationApprovedEvent
+      x-parser-unique-object-id: partner-onboarding-PartnerApplicationApproved
     seller-inbound-InboundShipmentLabelled:
       name: InboundShipmentLabelled
       title: InboundShipmentLabelled
@@ -14037,24 +14520,24 @@ components:
                 properties:
                   assignmentId:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-229>
+                    x-parser-schema-id: <anonymous-schema-238>
                   releaseNo:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-230>
+                    x-parser-schema-id: <anonymous-schema-239>
                   orderId:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-231>
+                    x-parser-schema-id: <anonymous-schema-240>
                   groupNo:
                     type: integer
-                    x-parser-schema-id: <anonymous-schema-232>
+                    x-parser-schema-id: <anonymous-schema-241>
                   nodeId:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-233>
+                    x-parser-schema-id: <anonymous-schema-242>
                   requiredShipBy:
                     type: string
                     format: date-time
-                    x-parser-schema-id: <anonymous-schema-234>
+                    x-parser-schema-id: <anonymous-schema-243>
                   tier:
                     type: string
                     enum:
@@ -14062,7 +14545,7 @@ components:
                       - NEXT_DAY
                       - TWO_DAY
                       - STANDARD
-                    x-parser-schema-id: <anonymous-schema-235>
+                    x-parser-schema-id: <anonymous-schema-244>
                   lines:
                     type: array
                     minItems: 1
@@ -14074,22 +14557,22 @@ components:
                       properties:
                         listingId:
                           type: string
-                          x-parser-schema-id: <anonymous-schema-238>
+                          x-parser-schema-id: <anonymous-schema-247>
                         quantity:
                           type: integer
                           minimum: 1
-                          x-parser-schema-id: <anonymous-schema-239>
+                          x-parser-schema-id: <anonymous-schema-248>
                         ownerRef:
                           type: string
                           description: >-
                             Optional. The owner of the stock to pick (the
                             seller's ownerRef); absent means operator-owned
                             stock (ADR 0012).
-                          x-parser-schema-id: <anonymous-schema-240>
-                      x-parser-schema-id: <anonymous-schema-237>
-                    x-parser-schema-id: <anonymous-schema-236>
-                x-parser-schema-id: <anonymous-schema-228>
-            x-parser-schema-id: <anonymous-schema-227>
+                          x-parser-schema-id: <anonymous-schema-249>
+                      x-parser-schema-id: <anonymous-schema-246>
+                    x-parser-schema-id: <anonymous-schema-245>
+                x-parser-schema-id: <anonymous-schema-237>
+            x-parser-schema-id: <anonymous-schema-236>
         x-parser-schema-id: FulfillmentReleasedToNodeEvent
       x-parser-unique-object-id: order-sourcing-FulfillmentReleasedToNode
     order-sourcing-FulfillmentReleaseWithdrawn:
@@ -14169,32 +14652,32 @@ components:
                   assignmentId:
                     type: string
                     description: The carrier's assignment id.
-                    x-parser-schema-id: <anonymous-schema-247>
+                    x-parser-schema-id: <anonymous-schema-256>
                   releaseNo:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-248>
+                    x-parser-schema-id: <anonymous-schema-257>
                   orderId:
                     type: string
                     description: The carrier's order id. Not relied on.
-                    x-parser-schema-id: <anonymous-schema-249>
+                    x-parser-schema-id: <anonymous-schema-258>
                   groupNo:
                     type: integer
                     description: The carrier's group number. Not relied on.
-                    x-parser-schema-id: <anonymous-schema-250>
+                    x-parser-schema-id: <anonymous-schema-259>
                   reason:
                     type: string
                     description: >-
                       Today `PROMISE_REVISED` only; carried into the cancel
                       reason as an opaque string.
-                    x-parser-schema-id: <anonymous-schema-251>
+                    x-parser-schema-id: <anonymous-schema-260>
                   withdrawnAt:
                     type: string
                     format: date-time
                     description: Not relied on.
-                    x-parser-schema-id: <anonymous-schema-252>
-                x-parser-schema-id: <anonymous-schema-246>
-            x-parser-schema-id: <anonymous-schema-245>
+                    x-parser-schema-id: <anonymous-schema-261>
+                x-parser-schema-id: <anonymous-schema-255>
+            x-parser-schema-id: <anonymous-schema-254>
         x-parser-schema-id: FulfillmentReleaseWithdrawnEvent
       x-parser-unique-object-id: order-sourcing-FulfillmentReleaseWithdrawn
     order-sourcing-FulfillmentCancelRequested:
@@ -14278,27 +14761,27 @@ components:
                 properties:
                   assignmentId:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-255>
+                    x-parser-schema-id: <anonymous-schema-264>
                   releaseNo:
                     type: integer
                     minimum: 1
-                    x-parser-schema-id: <anonymous-schema-256>
+                    x-parser-schema-id: <anonymous-schema-265>
                   orderId:
                     type: string
                     description: Not relied on.
-                    x-parser-schema-id: <anonymous-schema-257>
+                    x-parser-schema-id: <anonymous-schema-266>
                   groupNo:
                     type: integer
                     description: Not relied on.
-                    x-parser-schema-id: <anonymous-schema-258>
+                    x-parser-schema-id: <anonymous-schema-267>
                   reason:
                     type: string
                     description: >-
                       Optional here; when the ISSUED order is cancelled it
                       becomes the cancel reason `cancel requested: <reason>`.
-                    x-parser-schema-id: <anonymous-schema-259>
-                x-parser-schema-id: <anonymous-schema-254>
-            x-parser-schema-id: <anonymous-schema-253>
+                    x-parser-schema-id: <anonymous-schema-268>
+                x-parser-schema-id: <anonymous-schema-263>
+            x-parser-schema-id: <anonymous-schema-262>
         x-parser-schema-id: FulfillmentCancelRequestedEvent
       x-parser-unique-object-id: order-sourcing-FulfillmentCancelRequested
     order-sourcing-FulfillmentCancelled:
@@ -14372,12 +14855,12 @@ components:
                 properties:
                   assignmentId:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-243>
+                    x-parser-schema-id: <anonymous-schema-252>
                   reason:
                     type: string
-                    x-parser-schema-id: <anonymous-schema-244>
-                x-parser-schema-id: <anonymous-schema-242>
-            x-parser-schema-id: <anonymous-schema-241>
+                    x-parser-schema-id: <anonymous-schema-253>
+                x-parser-schema-id: <anonymous-schema-251>
+            x-parser-schema-id: <anonymous-schema-250>
         x-parser-schema-id: FulfillmentCancelledEvent
       x-parser-unique-object-id: order-sourcing-FulfillmentCancelled
   schemas:
@@ -16813,24 +17296,24 @@ components:
               properties:
                 assignmentId:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-229>
+                  x-parser-schema-id: <anonymous-schema-238>
                 releaseNo:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-230>
+                  x-parser-schema-id: <anonymous-schema-239>
                 orderId:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-231>
+                  x-parser-schema-id: <anonymous-schema-240>
                 groupNo:
                   type: integer
-                  x-parser-schema-id: <anonymous-schema-232>
+                  x-parser-schema-id: <anonymous-schema-241>
                 nodeId:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-233>
+                  x-parser-schema-id: <anonymous-schema-242>
                 requiredShipBy:
                   type: string
                   format: date-time
-                  x-parser-schema-id: <anonymous-schema-234>
+                  x-parser-schema-id: <anonymous-schema-243>
                 tier:
                   type: string
                   enum:
@@ -16838,7 +17321,7 @@ components:
                     - NEXT_DAY
                     - TWO_DAY
                     - STANDARD
-                  x-parser-schema-id: <anonymous-schema-235>
+                  x-parser-schema-id: <anonymous-schema-244>
                 lines:
                   type: array
                   minItems: 1
@@ -16850,22 +17333,22 @@ components:
                     properties:
                       listingId:
                         type: string
-                        x-parser-schema-id: <anonymous-schema-238>
+                        x-parser-schema-id: <anonymous-schema-247>
                       quantity:
                         type: integer
                         minimum: 1
-                        x-parser-schema-id: <anonymous-schema-239>
+                        x-parser-schema-id: <anonymous-schema-248>
                       ownerRef:
                         type: string
                         description: >-
                           Optional. The owner of the stock to pick (the seller's
                           ownerRef); absent means operator-owned stock (ADR
                           0012).
-                        x-parser-schema-id: <anonymous-schema-240>
-                    x-parser-schema-id: <anonymous-schema-237>
-                  x-parser-schema-id: <anonymous-schema-236>
-              x-parser-schema-id: <anonymous-schema-228>
-          x-parser-schema-id: <anonymous-schema-227>
+                        x-parser-schema-id: <anonymous-schema-249>
+                    x-parser-schema-id: <anonymous-schema-246>
+                  x-parser-schema-id: <anonymous-schema-245>
+              x-parser-schema-id: <anonymous-schema-237>
+          x-parser-schema-id: <anonymous-schema-236>
       x-parser-schema-id: FulfillmentReleasedToNodeEvent
     FulfillmentReleaseWithdrawnEvent:
       allOf:
@@ -16926,32 +17409,32 @@ components:
                 assignmentId:
                   type: string
                   description: The carrier's assignment id.
-                  x-parser-schema-id: <anonymous-schema-247>
+                  x-parser-schema-id: <anonymous-schema-256>
                 releaseNo:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-248>
+                  x-parser-schema-id: <anonymous-schema-257>
                 orderId:
                   type: string
                   description: The carrier's order id. Not relied on.
-                  x-parser-schema-id: <anonymous-schema-249>
+                  x-parser-schema-id: <anonymous-schema-258>
                 groupNo:
                   type: integer
                   description: The carrier's group number. Not relied on.
-                  x-parser-schema-id: <anonymous-schema-250>
+                  x-parser-schema-id: <anonymous-schema-259>
                 reason:
                   type: string
                   description: >-
                     Today `PROMISE_REVISED` only; carried into the cancel reason
                     as an opaque string.
-                  x-parser-schema-id: <anonymous-schema-251>
+                  x-parser-schema-id: <anonymous-schema-260>
                 withdrawnAt:
                   type: string
                   format: date-time
                   description: Not relied on.
-                  x-parser-schema-id: <anonymous-schema-252>
-              x-parser-schema-id: <anonymous-schema-246>
-          x-parser-schema-id: <anonymous-schema-245>
+                  x-parser-schema-id: <anonymous-schema-261>
+              x-parser-schema-id: <anonymous-schema-255>
+          x-parser-schema-id: <anonymous-schema-254>
       x-parser-schema-id: FulfillmentReleaseWithdrawnEvent
     FulfillmentCancelRequestedEvent:
       allOf:
@@ -17011,28 +17494,124 @@ components:
               properties:
                 assignmentId:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-255>
+                  x-parser-schema-id: <anonymous-schema-264>
                 releaseNo:
                   type: integer
                   minimum: 1
-                  x-parser-schema-id: <anonymous-schema-256>
+                  x-parser-schema-id: <anonymous-schema-265>
                 orderId:
                   type: string
                   description: Not relied on.
-                  x-parser-schema-id: <anonymous-schema-257>
+                  x-parser-schema-id: <anonymous-schema-266>
                 groupNo:
                   type: integer
                   description: Not relied on.
-                  x-parser-schema-id: <anonymous-schema-258>
+                  x-parser-schema-id: <anonymous-schema-267>
                 reason:
                   type: string
                   description: >-
                     Optional here; when the ISSUED order is cancelled it becomes
                     the cancel reason `cancel requested: <reason>`.
-                  x-parser-schema-id: <anonymous-schema-259>
-              x-parser-schema-id: <anonymous-schema-254>
-          x-parser-schema-id: <anonymous-schema-253>
+                  x-parser-schema-id: <anonymous-schema-268>
+              x-parser-schema-id: <anonymous-schema-263>
+          x-parser-schema-id: <anonymous-schema-262>
       x-parser-schema-id: FulfillmentCancelRequestedEvent
+    PartnerApplicationApprovedEvent:
+      allOf:
+        - type: object
+          required:
+            - specversion
+            - id
+            - source
+            - type
+            - subject
+            - time
+            - datacontenttype
+            - dataschema
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-1>
+            id:
+              type: string
+              format: uuid
+              x-parser-schema-id: <anonymous-schema-2>
+            source:
+              type: string
+              const: /retailnetwork/vendor-connectivity
+              x-parser-schema-id: <anonymous-schema-3>
+            type:
+              type: string
+              x-parser-schema-id: <anonymous-schema-4>
+            subject:
+              type: string
+              description: The aggregate root id.
+              x-parser-schema-id: <anonymous-schema-5>
+            time:
+              type: string
+              format: date-time
+              x-parser-schema-id: <anonymous-schema-6>
+            datacontenttype:
+              type: string
+              const: application/json
+              x-parser-schema-id: <anonymous-schema-7>
+            dataschema:
+              type: string
+              x-parser-schema-id: <anonymous-schema-8>
+          description: >-
+            Published envelope. Consumed envelopes have the same attributes with
+            the producer's `source`.
+          x-parser-schema-id: CloudEventEnvelope
+        - type: object
+          properties:
+            data:
+              type: object
+              required:
+                - partnerId
+                - legalName
+                - lanes
+              properties:
+                applicationId:
+                  type: string
+                  description: Not relied on.
+                  x-parser-schema-id: <anonymous-schema-229>
+                partnerId:
+                  type: string
+                  pattern: ^[A-Za-z0-9._-]{1,64}$
+                  description: >-
+                    The vendorId of the account. This context additionally
+                    requires it to start with a letter or a digit (ADR 0020).
+                  x-parser-schema-id: <anonymous-schema-230>
+                legalName:
+                  type: string
+                  maxLength: 120
+                  x-parser-schema-id: <anonymous-schema-231>
+                lanes:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: string
+                    enum:
+                      - SELLER
+                      - VENDOR
+                    x-parser-schema-id: <anonymous-schema-233>
+                  x-parser-schema-id: <anonymous-schema-232>
+                ackWindowMinutes:
+                  type: integer
+                  minimum: 60
+                  maximum: 1440
+                  description: Present with the VENDOR lane, absent without it.
+                  x-parser-schema-id: <anonymous-schema-234>
+                approvedAt:
+                  type: string
+                  format: date-time
+                  description: Not relied on.
+                  x-parser-schema-id: <anonymous-schema-235>
+              x-parser-schema-id: <anonymous-schema-228>
+          x-parser-schema-id: <anonymous-schema-227>
+      x-parser-schema-id: PartnerApplicationApprovedEvent
     FulfillmentCancelledEvent:
       allOf:
         - type: object
@@ -17090,12 +17669,12 @@ components:
               properties:
                 assignmentId:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-243>
+                  x-parser-schema-id: <anonymous-schema-252>
                 reason:
                   type: string
-                  x-parser-schema-id: <anonymous-schema-244>
-              x-parser-schema-id: <anonymous-schema-242>
-          x-parser-schema-id: <anonymous-schema-241>
+                  x-parser-schema-id: <anonymous-schema-253>
+              x-parser-schema-id: <anonymous-schema-251>
+          x-parser-schema-id: <anonymous-schema-250>
       x-parser-schema-id: FulfillmentCancelledEvent
 x-parser-spec-parsed: true
 x-parser-api-version: 3
