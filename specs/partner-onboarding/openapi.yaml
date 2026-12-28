@@ -1,0 +1,445 @@
+openapi: 3.0.3
+info:
+  title: Partner Onboarding API
+  version: 0.1.0
+  contact:
+    name: partner-onboarding maintainers
+    url: https://github.com/IQVO/partner-onboarding
+  description: >-
+    REST contract of the partner-onboarding bounded context of the retail
+    network. A seller or vendor applies, a manager reviews, and only an approval
+    creates the partner downstream (through the PartnerApplicationApproved
+    event). Lifecycle: SUBMITTED -> UNDER_REVIEW -> APPROVED or REJECTED;
+    WITHDRAWN from SUBMITTED or UNDER_REVIEW. A command already in effect
+    answers 200 with the unchanged application. At most one application per
+    partnerId is SUBMITTED, UNDER_REVIEW or APPROVED. Errors are RFC 9457
+    problem details (application/problem+json) whose type is /problems/<slug>.
+    Every POST takes an Idempotency-Key header (24 hours). Contact data is
+    fictional study data: it is in no event, no log and no list row. Gateway
+    prefix: /api/partner-onboarding. No authentication.
+servers:
+  - url: http://localhost:8080
+tags:
+  - name: Applications
+    description: Partner applications and their review.
+paths:
+  /applications:
+    post:
+      tags: [Applications]
+      operationId: submitApplication
+      summary: Submit an application
+      description: >-
+        SubmitApplication. The new application is SUBMITTED and its applicationId is issued by the server. Publishes PartnerApplicationSubmitted.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplicationInput'
+      responses:
+        '201':
+          description: The created application (SUBMITTED).
+          headers:
+            Idempotency-Replayed:
+              $ref: '#/components/headers/IdempotencyReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Application'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    get:
+      tags: [Applications]
+      operationId: listApplications
+      summary: List applications, paged
+      description: >-
+        Keyset-paged list ordered by (submittedAt, applicationId). A row carries no contact data. Follow nextCursor until it is absent. Any query parameter other than status, limit and cursor is a 400 unknown-query-parameter.
+      parameters:
+        - $ref: '#/components/parameters/Status'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page of applications.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplicationPage'
+        '400':
+          $ref: '#/components/responses/BadRequestPage'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /applications/{applicationId}:
+    get:
+      tags: [Applications]
+      operationId: getApplication
+      summary: Get one application
+      description: >-
+        Returns the application, contact data included.
+      parameters:
+        - $ref: '#/components/parameters/ApplicationId'
+      responses:
+        '200':
+          description: The application.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Application'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /applications/{applicationId}/reviews:
+    post:
+      tags: [Applications]
+      operationId: startApplicationReview
+      summary: Start the review of an application
+      description: >-
+        StartReview. SUBMITTED to UNDER_REVIEW. Publishes PartnerApplicationReviewStarted.
+      parameters:
+        - $ref: '#/components/parameters/ApplicationId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The application after the command.
+          headers:
+            Idempotency-Replayed:
+              $ref: '#/components/headers/IdempotencyReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Application'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /applications/{applicationId}/approvals:
+    post:
+      tags: [Applications]
+      operationId: approveApplication
+      summary: Approve an application
+      description: >-
+        ApproveApplication. UNDER_REVIEW to APPROVED. Publishes PartnerApplicationApproved.
+      parameters:
+        - $ref: '#/components/parameters/ApplicationId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The application after the command.
+          headers:
+            Idempotency-Replayed:
+              $ref: '#/components/headers/IdempotencyReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Application'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /applications/{applicationId}/rejections:
+    post:
+      tags: [Applications]
+      operationId: rejectApplication
+      summary: Reject an application
+      description: >-
+        RejectApplication. UNDER_REVIEW to REJECTED, with a reason of at most 200 characters. Publishes PartnerApplicationRejected.
+      parameters:
+        - $ref: '#/components/parameters/ApplicationId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectionInput'
+      responses:
+        '200':
+          description: The application after the command.
+          headers:
+            Idempotency-Replayed:
+              $ref: '#/components/headers/IdempotencyReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Application'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /applications/{applicationId}/withdrawals:
+    post:
+      tags: [Applications]
+      operationId: withdrawApplication
+      summary: Withdraw an application
+      description: >-
+        WithdrawApplication. SUBMITTED or UNDER_REVIEW to WITHDRAWN. Publishes PartnerApplicationWithdrawn.
+      parameters:
+        - $ref: '#/components/parameters/ApplicationId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The application after the command.
+          headers:
+            Idempotency-Replayed:
+              $ref: '#/components/headers/IdempotencyReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Application'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+components:
+  parameters:
+    ApplicationId:
+      name: applicationId
+      in: path
+      required: true
+      description: Server-issued id. An empty id or one longer than 128 characters can never name a resource and is a 404 not-found.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: >-
+        Client-generated UUID per logical submit (1 to 128 printable ASCII
+        characters); a retry reuses it. The same key with the same request
+        replays the stored answer with Idempotency-Replayed: true; the same key
+        with another request is 409 idempotency-key-reused. Stored answers are
+        a 2xx and a final refusal (malformed-request, validation-failed); a
+        retryable refusal (partner-id-taken, illegal-transition, not-found,
+        concurrent-update) is not stored and releases the key.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    Status:
+      name: status
+      in: query
+      required: false
+      description: Only applications in this state.
+      schema:
+        $ref: '#/components/schemas/Status'
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Page size, 1 to 500 (default 100). Anything else is 400 invalid-limit.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 100
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: Opaque token copied from the previous page's nextCursor. One that does not decode is 400 invalid-cursor.
+      schema:
+        type: string
+  headers:
+    IdempotencyReplayed:
+      description: '"true" when the answer is the stored response of an earlier request with the same Idempotency-Key.'
+      schema:
+        type: string
+        enum: ['true']
+  responses:
+    BadRequest:
+      description: >-
+        idempotency-key-required, idempotency-key-invalid or malformed-request (the body is empty, not valid JSON, has an unknown field, a field of the wrong type, trailing data, is larger than 64 KiB or contains a NUL character).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    BadRequestPage:
+      description: >-
+        invalid-limit, invalid-cursor, unknown-query-parameter or malformed-request (an unknown or repeated status, or a NUL character).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: >-
+        not-found.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Conflict:
+      description: >-
+        partner-id-taken, illegal-transition, concurrent-update or idempotency-key-reused.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unprocessable:
+      description: >-
+        validation-failed.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    InternalError:
+      description: >-
+        internal-error. The detail never leaks the cause; a 5xx is never stored under an Idempotency-Key.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Status:
+      type: string
+      enum: [SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED, WITHDRAWN]
+    Lane:
+      type: string
+      enum: [SELLER, VENDOR]
+    ApplicationInput:
+      type: object
+      additionalProperties: false
+      required: [partnerId, legalName, contactName, contactEmail, countryCode, lanes, agreementVersion]
+      properties:
+        partnerId:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+        legalName:
+          type: string
+          minLength: 1
+          maxLength: 120
+        contactName:
+          type: string
+          minLength: 1
+          maxLength: 120
+        contactEmail:
+          type: string
+          maxLength: 254
+          description: Exactly one @. Fictional study data.
+        countryCode:
+          type: string
+          pattern: '^[A-Z]{2}$'
+        lanes:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Lane'
+        ackWindowMinutes:
+          type: integer
+          minimum: 60
+          maximum: 1440
+          description: Required with the VENDOR lane, refused without it.
+        agreementVersion:
+          type: string
+          minLength: 1
+          maxLength: 32
+    RejectionInput:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+    ApplicationSummary:
+      type: object
+      description: One application without contact data.
+      required: [applicationId, partnerId, legalName, countryCode, lanes, agreementVersion, status, submittedAt, version]
+      properties:
+        applicationId:
+          type: string
+        partnerId:
+          type: string
+        legalName:
+          type: string
+        countryCode:
+          type: string
+        lanes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Lane'
+        ackWindowMinutes:
+          type: integer
+        agreementVersion:
+          type: string
+        status:
+          $ref: '#/components/schemas/Status'
+        decisionReason:
+          type: string
+          description: Present when REJECTED.
+        submittedAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+          description: Present when APPROVED, REJECTED or WITHDRAWN.
+        version:
+          type: integer
+          format: int64
+    Application:
+      allOf:
+        - $ref: '#/components/schemas/ApplicationSummary'
+        - type: object
+          required: [contactName, contactEmail]
+          properties:
+            contactName:
+              type: string
+            contactEmail:
+              type: string
+    ApplicationPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApplicationSummary'
+        nextCursor:
+          type: string
+    Problem:
+      type: object
+      description: RFC 9457 problem details.
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        detail:
+          type: string

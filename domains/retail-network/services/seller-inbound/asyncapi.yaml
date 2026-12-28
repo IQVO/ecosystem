@@ -41,7 +41,10 @@ info:
     `id` is stored with the outbox row, so a retry republishes the same `id`).
 
 
-    **Consumed.** Eleven types from four producers (ADR 0003, ADR 0012):
+    **Consumed.** Twelve types from five producers (ADR 0003, ADR 0012, ADR
+    0028): partner-onboarding `PartnerApplicationApproved` (with the `SELLER`
+    lane it onboards the seller `id=partnerId`, `name=legalName` and publishes
+    SellerOnboarded; an account that already exists is left unchanged);
     node-topology `NodeRegistered`, `NodeOperationalProfileDeclared`,
     `NodeActivated`, `NodeSuspended`, `NodeRetired` (local NodeInboundView);
     offer-availability `CatalogItemPackagingDeclared`,
@@ -2505,10 +2508,14 @@ channels:
   nodeTopologyEvents:
     address: retailnetwork.node-topology.events
     title: node-topology integration topic
-    description: |
+    description: >
       This service's integration topic. Written by the outbox relay; key =
-      subject (nodeId, laneId, postalPrefix or regionId). Every message carries
+
+      subject (nodeId, laneId, postalPrefix, regionId or disruptionId). Every
+      message carries
+
       the CloudEvents content-type header. Dispatch on the full `type`, ignore
+
       unknown types, dedupe on `id`.
     messages:
       node-topology-NodeRegistered:
@@ -3604,6 +3611,104 @@ channels:
         x-parser-unique-object-id: order-sourcing-FulfillmentCancelled
     x-eventcatalog-channel-version: 1.0.0
     x-parser-unique-object-id: orderSourcingEvents
+  partnerOnboardingEvents:
+    address: retailnetwork.partner-onboarding.events
+    title: partner-onboarding integration topic
+    description: >-
+      Written by the outbox relay; key = applicationId, so one application stays
+      on one partition and in order.
+    messages:
+      partner-onboarding-PartnerApplicationApproved:
+        name: PartnerApplicationApproved
+        title: A partner application was approved
+        summary: A network partner manager approved a partner application.
+        description: >-
+          Consumed. `type` =
+          `com.retailnetwork.partner.partner-onboarding.partnerapplication.PartnerApplicationApproved`;
+          subject and key = the aggregate root id. Only the fields below are
+          relied on; unknown fields are ignored.
+        contentType: application/cloudevents+json
+        tags:
+          - name: seller-inbound
+        payload:
+          allOf:
+            - type: object
+              required:
+                - specversion
+                - id
+                - source
+                - type
+                - subject
+                - time
+                - datacontenttype
+                - dataschema
+                - data
+              properties:
+                specversion:
+                  type: string
+                  const: '1.0'
+                  x-parser-schema-id: <anonymous-schema-1>
+                id:
+                  type: string
+                  format: uuid
+                  x-parser-schema-id: <anonymous-schema-2>
+                source:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-3>
+                type:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-4>
+                subject:
+                  type: string
+                  description: >-
+                    The aggregate root id (sellerId, planId, shipmentId or the
+                    producer's own root id).
+                  x-parser-schema-id: <anonymous-schema-5>
+                time:
+                  type: string
+                  format: date-time
+                  x-parser-schema-id: <anonymous-schema-6>
+                datacontenttype:
+                  type: string
+                  const: application/json
+                  x-parser-schema-id: <anonymous-schema-7>
+                dataschema:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-8>
+              x-parser-schema-id: CloudEventEnvelope
+            - type: object
+              properties:
+                data:
+                  type: object
+                  required:
+                    - partnerId
+                    - legalName
+                    - lanes
+                  properties:
+                    partnerId:
+                      type: string
+                      pattern: ^[A-Za-z0-9._-]{1,64}$
+                      x-parser-schema-id: <anonymous-schema-278>
+                    legalName:
+                      type: string
+                      maxLength: 120
+                      x-parser-schema-id: <anonymous-schema-279>
+                    lanes:
+                      type: array
+                      minItems: 1
+                      items:
+                        type: string
+                        enum:
+                          - SELLER
+                          - VENDOR
+                        x-parser-schema-id: <anonymous-schema-281>
+                      x-parser-schema-id: <anonymous-schema-280>
+                  x-parser-schema-id: <anonymous-schema-277>
+              x-parser-schema-id: <anonymous-schema-276>
+          x-parser-schema-id: PartnerApplicationApprovedIn
+        x-parser-unique-object-id: partner-onboarding-PartnerApplicationApproved
+    x-eventcatalog-channel-version: 1.0.0
+    x-parser-unique-object-id: partnerOnboardingEvents
 operations:
   publishSellerInboundEvents:
     action: send
@@ -8441,8 +8546,8 @@ operations:
       description: >
         This service's integration topic. Written by the outbox relay; key =
 
-        subject (nodeId, laneId, postalPrefix or regionId). Every message
-        carries
+        subject (nodeId, laneId, postalPrefix, regionId or disruptionId). Every
+        message carries
 
         the CloudEvents content-type header. Dispatch on the full `type`, ignore
 
@@ -10635,6 +10740,206 @@ operations:
           x-parser-schema-id: FulfillmentCancelledIn
         x-parser-unique-object-id: order-sourcing-FulfillmentCancelled
     x-parser-unique-object-id: receiveOrderSourcingEvents
+  receivePartnerOnboardingEvents:
+    action: receive
+    title: Receive partner-onboarding events
+    summary: Receive partner-onboarding events this context relies on.
+    description: >-
+      Consumes PartnerApplicationApproved (Conformist, ADR 0028): when `lanes`
+      has SELLER, onboards the seller with `sellerId` = `partnerId` and `name` =
+      `legalName`, publishing SellerOnboarded; inbox claim, account and outbox
+      row are one transaction. An existing account is left unchanged (WARN).
+      Invalid data is dead-lettered.
+    tags:
+      - name: seller-inbound
+    channel:
+      address: retailnetwork.partner-onboarding.events
+      title: partner-onboarding integration topic
+      description: >-
+        Written by the outbox relay; key = applicationId, so one application
+        stays on one partition and in order.
+      messages:
+        partner-onboarding-PartnerApplicationApproved:
+          name: PartnerApplicationApproved
+          title: A partner application was approved
+          summary: A network partner manager approved a partner application.
+          description: >-
+            Consumed. `type` =
+            `com.retailnetwork.partner.partner-onboarding.partnerapplication.PartnerApplicationApproved`;
+            subject and key = the aggregate root id. Only the fields below are
+            relied on; unknown fields are ignored.
+          contentType: application/cloudevents+json
+          tags:
+            - name: seller-inbound
+          payload:
+            allOf:
+              - type: object
+                required:
+                  - specversion
+                  - id
+                  - source
+                  - type
+                  - subject
+                  - time
+                  - datacontenttype
+                  - dataschema
+                  - data
+                properties:
+                  specversion:
+                    type: string
+                    const: '1.0'
+                    x-parser-schema-id: <anonymous-schema-1>
+                  id:
+                    type: string
+                    format: uuid
+                    x-parser-schema-id: <anonymous-schema-2>
+                  source:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-3>
+                  type:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-4>
+                  subject:
+                    type: string
+                    description: >-
+                      The aggregate root id (sellerId, planId, shipmentId or the
+                      producer's own root id).
+                    x-parser-schema-id: <anonymous-schema-5>
+                  time:
+                    type: string
+                    format: date-time
+                    x-parser-schema-id: <anonymous-schema-6>
+                  datacontenttype:
+                    type: string
+                    const: application/json
+                    x-parser-schema-id: <anonymous-schema-7>
+                  dataschema:
+                    type: string
+                    x-parser-schema-id: <anonymous-schema-8>
+                x-parser-schema-id: CloudEventEnvelope
+              - type: object
+                properties:
+                  data:
+                    type: object
+                    required:
+                      - partnerId
+                      - legalName
+                      - lanes
+                    properties:
+                      partnerId:
+                        type: string
+                        pattern: ^[A-Za-z0-9._-]{1,64}$
+                        x-parser-schema-id: <anonymous-schema-278>
+                      legalName:
+                        type: string
+                        maxLength: 120
+                        x-parser-schema-id: <anonymous-schema-279>
+                      lanes:
+                        type: array
+                        minItems: 1
+                        items:
+                          type: string
+                          enum:
+                            - SELLER
+                            - VENDOR
+                          x-parser-schema-id: <anonymous-schema-281>
+                        x-parser-schema-id: <anonymous-schema-280>
+                    x-parser-schema-id: <anonymous-schema-277>
+                x-parser-schema-id: <anonymous-schema-276>
+            x-parser-schema-id: PartnerApplicationApprovedIn
+          x-parser-unique-object-id: partner-onboarding-PartnerApplicationApproved
+      x-eventcatalog-channel-version: 1.0.0
+      x-parser-unique-object-id: partnerOnboardingEvents
+    messages:
+      - name: PartnerApplicationApproved
+        title: A partner application was approved
+        summary: A network partner manager approved a partner application.
+        description: >-
+          Consumed. `type` =
+          `com.retailnetwork.partner.partner-onboarding.partnerapplication.PartnerApplicationApproved`;
+          subject and key = the aggregate root id. Only the fields below are
+          relied on; unknown fields are ignored.
+        contentType: application/cloudevents+json
+        tags:
+          - name: seller-inbound
+        payload:
+          allOf:
+            - type: object
+              required:
+                - specversion
+                - id
+                - source
+                - type
+                - subject
+                - time
+                - datacontenttype
+                - dataschema
+                - data
+              properties:
+                specversion:
+                  type: string
+                  const: '1.0'
+                  x-parser-schema-id: <anonymous-schema-1>
+                id:
+                  type: string
+                  format: uuid
+                  x-parser-schema-id: <anonymous-schema-2>
+                source:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-3>
+                type:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-4>
+                subject:
+                  type: string
+                  description: >-
+                    The aggregate root id (sellerId, planId, shipmentId or the
+                    producer's own root id).
+                  x-parser-schema-id: <anonymous-schema-5>
+                time:
+                  type: string
+                  format: date-time
+                  x-parser-schema-id: <anonymous-schema-6>
+                datacontenttype:
+                  type: string
+                  const: application/json
+                  x-parser-schema-id: <anonymous-schema-7>
+                dataschema:
+                  type: string
+                  x-parser-schema-id: <anonymous-schema-8>
+              x-parser-schema-id: CloudEventEnvelope
+            - type: object
+              properties:
+                data:
+                  type: object
+                  required:
+                    - partnerId
+                    - legalName
+                    - lanes
+                  properties:
+                    partnerId:
+                      type: string
+                      pattern: ^[A-Za-z0-9._-]{1,64}$
+                      x-parser-schema-id: <anonymous-schema-278>
+                    legalName:
+                      type: string
+                      maxLength: 120
+                      x-parser-schema-id: <anonymous-schema-279>
+                    lanes:
+                      type: array
+                      minItems: 1
+                      items:
+                        type: string
+                        enum:
+                          - SELLER
+                          - VENDOR
+                        x-parser-schema-id: <anonymous-schema-281>
+                      x-parser-schema-id: <anonymous-schema-280>
+                  x-parser-schema-id: <anonymous-schema-277>
+              x-parser-schema-id: <anonymous-schema-276>
+          x-parser-schema-id: PartnerApplicationApprovedIn
+        x-parser-unique-object-id: partner-onboarding-PartnerApplicationApproved
+    x-parser-unique-object-id: receivePartnerOnboardingEvents
 components:
   messages:
     seller-inbound-SellerOnboarded:
@@ -14059,6 +14364,95 @@ components:
             x-parser-schema-id: <anonymous-schema-238>
         x-parser-schema-id: InboundReceiptSubmittedIn
       x-parser-unique-object-id: vendor-connectivity-InboundReceiptSubmitted
+    partner-onboarding-PartnerApplicationApproved:
+      name: PartnerApplicationApproved
+      title: A partner application was approved
+      summary: A network partner manager approved a partner application.
+      description: >-
+        Consumed. `type` =
+        `com.retailnetwork.partner.partner-onboarding.partnerapplication.PartnerApplicationApproved`;
+        subject and key = the aggregate root id. Only the fields below are
+        relied on; unknown fields are ignored.
+      contentType: application/cloudevents+json
+      tags:
+        - name: seller-inbound
+      payload:
+        allOf:
+          - type: object
+            required:
+              - specversion
+              - id
+              - source
+              - type
+              - subject
+              - time
+              - datacontenttype
+              - dataschema
+              - data
+            properties:
+              specversion:
+                type: string
+                const: '1.0'
+                x-parser-schema-id: <anonymous-schema-1>
+              id:
+                type: string
+                format: uuid
+                x-parser-schema-id: <anonymous-schema-2>
+              source:
+                type: string
+                x-parser-schema-id: <anonymous-schema-3>
+              type:
+                type: string
+                x-parser-schema-id: <anonymous-schema-4>
+              subject:
+                type: string
+                description: >-
+                  The aggregate root id (sellerId, planId, shipmentId or the
+                  producer's own root id).
+                x-parser-schema-id: <anonymous-schema-5>
+              time:
+                type: string
+                format: date-time
+                x-parser-schema-id: <anonymous-schema-6>
+              datacontenttype:
+                type: string
+                const: application/json
+                x-parser-schema-id: <anonymous-schema-7>
+              dataschema:
+                type: string
+                x-parser-schema-id: <anonymous-schema-8>
+            x-parser-schema-id: CloudEventEnvelope
+          - type: object
+            properties:
+              data:
+                type: object
+                required:
+                  - partnerId
+                  - legalName
+                  - lanes
+                properties:
+                  partnerId:
+                    type: string
+                    pattern: ^[A-Za-z0-9._-]{1,64}$
+                    x-parser-schema-id: <anonymous-schema-278>
+                  legalName:
+                    type: string
+                    maxLength: 120
+                    x-parser-schema-id: <anonymous-schema-279>
+                  lanes:
+                    type: array
+                    minItems: 1
+                    items:
+                      type: string
+                      enum:
+                        - SELLER
+                        - VENDOR
+                      x-parser-schema-id: <anonymous-schema-281>
+                    x-parser-schema-id: <anonymous-schema-280>
+                x-parser-schema-id: <anonymous-schema-277>
+            x-parser-schema-id: <anonymous-schema-276>
+        x-parser-schema-id: PartnerApplicationApprovedIn
+      x-parser-unique-object-id: partner-onboarding-PartnerApplicationApproved
   schemas:
     CloudEventEnvelope:
       type: object
@@ -16812,6 +17206,82 @@ components:
               x-parser-schema-id: <anonymous-schema-225>
           x-parser-schema-id: <anonymous-schema-224>
       x-parser-schema-id: CatalogItemPackLevelRetiredIn
+    PartnerApplicationApprovedIn:
+      allOf:
+        - type: object
+          required:
+            - specversion
+            - id
+            - source
+            - type
+            - subject
+            - time
+            - datacontenttype
+            - dataschema
+            - data
+          properties:
+            specversion:
+              type: string
+              const: '1.0'
+              x-parser-schema-id: <anonymous-schema-1>
+            id:
+              type: string
+              format: uuid
+              x-parser-schema-id: <anonymous-schema-2>
+            source:
+              type: string
+              x-parser-schema-id: <anonymous-schema-3>
+            type:
+              type: string
+              x-parser-schema-id: <anonymous-schema-4>
+            subject:
+              type: string
+              description: >-
+                The aggregate root id (sellerId, planId, shipmentId or the
+                producer's own root id).
+              x-parser-schema-id: <anonymous-schema-5>
+            time:
+              type: string
+              format: date-time
+              x-parser-schema-id: <anonymous-schema-6>
+            datacontenttype:
+              type: string
+              const: application/json
+              x-parser-schema-id: <anonymous-schema-7>
+            dataschema:
+              type: string
+              x-parser-schema-id: <anonymous-schema-8>
+          x-parser-schema-id: CloudEventEnvelope
+        - type: object
+          properties:
+            data:
+              type: object
+              required:
+                - partnerId
+                - legalName
+                - lanes
+              properties:
+                partnerId:
+                  type: string
+                  pattern: ^[A-Za-z0-9._-]{1,64}$
+                  x-parser-schema-id: <anonymous-schema-278>
+                legalName:
+                  type: string
+                  maxLength: 120
+                  x-parser-schema-id: <anonymous-schema-279>
+                lanes:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: string
+                    enum:
+                      - SELLER
+                      - VENDOR
+                    x-parser-schema-id: <anonymous-schema-281>
+                  x-parser-schema-id: <anonymous-schema-280>
+              x-parser-schema-id: <anonymous-schema-277>
+          x-parser-schema-id: <anonymous-schema-276>
+      x-parser-schema-id: PartnerApplicationApprovedIn
     InboundReceiptSubmittedIn:
       allOf:
         - type: object

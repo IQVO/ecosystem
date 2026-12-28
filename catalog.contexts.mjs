@@ -370,6 +370,15 @@ export const CONTEXTS = {
       "The seller-facing front door for stock coming into the network: sellers are onboarded and held to a compliance tier, inbound plans are confirmed, and shipments are labelled, shipped and received with discrepancies recorded. Quantities are always eaches; seller-lifecycle and plan facts go to the analytics stream only (G41-54).",
     topics: ["retailnetwork.seller-inbound.events", "retailnetwork.seller-inbound.analytics"],
   },
+  'partner-onboarding': {
+    subdomain: 'retail-network',
+    ceSegment: 'partner',
+    classification: 'Supporting',
+    tier: 'Retail Network, partner tier',
+    purpose:
+      "The step before an account exists: a company applies to work with the network as a seller, a vendor or both, and a network partner manager reviews the application and approves or rejects it. It creates no account and calls no neighbour: it publishes what was decided, and seller-inbound and vendor-connectivity create their own accounts from the approval.",
+    topics: ["retailnetwork.partner-onboarding.events"],
+  },
   // --- Digital Storefront (domain inside the retail-network organization; see SUBDOMAINS.storefront) ---
   'product-content': {
     subdomain: 'storefront',

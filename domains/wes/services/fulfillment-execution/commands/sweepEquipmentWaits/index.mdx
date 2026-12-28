@@ -1,0 +1,69 @@
+---
+id: fulfillment-execution-api-sweepEquipmentWaits
+version: 1.0.0
+name: sweepEquipmentWaits
+summary: >-
+  Sweep the Pending tasks waiting for equipment nobody at their site holds and
+  report each once
+schemaPath: ''
+badges:
+  - content: POST
+    textColor: blue
+    backgroundColor: blue
+  - content: 'tag:Tasks'
+    textColor: blue
+    backgroundColor: blue
+operation:
+  method: POST
+  path: /equipment-wait-sweeps
+  statusCodes:
+    - '200'
+    - '400'
+    - '409'
+    - '500'
+owners:
+  - claudioed
+sidebar:
+  badge: POST
+---
+## Overview
+The Clock-driven stall fact of the equipment rule (this service's own ADR 0079, on top of ADR 0072): scans the Pending tasks that need equipment (`access:`, `hu:` or `equip:` capabilities) and publishes `TaskWaitingForEquipment`, on `warehouse.fulfillment.events` and `warehouse.fulfillment.analytics`, for each one whose needs are NOT met by the union of the capabilities of every usable open session at the task's site, once the sweep has seen it that way for at least the grace period (`EQUIPMENT_WAIT_GRACE`, five minutes by default; the clock starts at the first pass that finds the task uncovered). Once per wait episode: the episode ends when the task is claimed, released or its lease expires, so a task that stays Pending is reported once. Unlike `/cpt-miss-sweeps` it does write: it stamps the task's wait episode (never its lifecycle state) and writes at most a bounded number of tasks per pass, one task at a time. A collection-level action on the `tasks` resource, mirroring `/task-lease-expirations`. With `EQUIPMENT_REQUIREMENTS=off` it reads nothing and answers `200` with `reported: 0`; with `shadow` it only counts and answers 0; with `on` it stamps and reports. A failed read of the site's sessions fails the pass (`500`), because reporting a stall on a failed read would be a false fact. Takes no request body.
+
+
+
+
+
+## POST `(/equipment-wait-sweeps)`
+
+### Parameters
+- **Idempotency-Key** (header) (required): Caller-supplied key, 1-128 printable ASCII characters (a UUID minted once per LOGICAL submit; a retry reuses it, a new user action mints a new one). Required on every POST: a missing key is `400 idempotency-key-required`, a malformed one `400 idempotency-key-invalid`. The key is global to the service: a retry with the same method, path and body replays the stored answer (status, body and `Location`) with `Idempotency-Replayed: true` and runs nothing; the same key with a different method, path or body is `409 idempotency-key-reused`. Stored answers are a 2xx and the refusals that are FINAL for the request (ADR-0066); a refusal whose cause is state that can change (RETRYABLE) is not stored, its key is released, and a retry executes again — a different body under a released key is a new request, not `idempotency-key-reused`.
+
+
+
+
+
+### Responses
+
+#### <span className="text-green-500">200 OK</span>
+<SchemaViewer file="response-200.json" maxHeight="500" id="response-200" />
+
+#### <span className="text-orange-500">400 Bad Request</span>
+RFC 7807 (Problem Details for HTTP APIs) error response, used for every error this API returns. See https://www.rfc-editor.org/rfc/rfc7807.
+
+<SchemaViewer file="response-400.json" maxHeight="500" id="response-400" />
+
+#### <span className="text-orange-500">409 Conflict</span>
+RFC 7807 (Problem Details for HTTP APIs) error response, used for every error this API returns. See https://www.rfc-editor.org/rfc/rfc7807.
+
+<SchemaViewer file="response-409.json" maxHeight="500" id="response-409" />
+
+#### <span className="text-red-500">500 Internal Server Error</span>
+RFC 7807 (Problem Details for HTTP APIs) error response, used for every error this API returns. See https://www.rfc-editor.org/rfc/rfc7807.
+
+<SchemaViewer file="response-500.json" maxHeight="500" id="response-500" />
+
+
+
+## Architecture
+
+<NodeGraph />

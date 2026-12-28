@@ -14,7 +14,7 @@ domains/wcs/   WCS  - asrs-control, amr-fleet-control, material-flow-control (th
                       stays `wes`: each context sets `ceSegment`, the domain is not the wire label)
 domains/retail-network/   Retail Network - customer-ordering, customer-returns, delivery-promise, last-mile-delivery,
                       linehaul-transportation, node-performance, node-topology, offer-availability, order-sourcing,
-                      seller-inbound, shipping-and-tracking, vendor-connectivity
+                      partner-onboarding, seller-inbound, shipping-and-tracking, vendor-connectivity
 domains/storefront/   Digital Storefront - checkout, customer-payments, pricing, product-content,
                       product-discovery, shopping-cart
 domains/operator-experience/   HAND-WRITTEN: warehouse-ops-agent, warehouse-console (REST/MCP callers, no events)

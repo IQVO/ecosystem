@@ -1,0 +1,111 @@
+---
+id: partner-onboarding
+name: Partner Onboarding
+version: 1.0.0
+summary: >-
+  The step before an account exists: a company applies to work with the network
+  as a seller, a vendor or both, and a network partner manager reviews the
+  application and approves or rejects it.
+badges:
+  - content: partner-onboarding
+    textColor: blue
+    backgroundColor: blue
+  - content: partnerapplication
+    textColor: blue
+    backgroundColor: blue
+  - content: Applications
+    textColor: blue
+    backgroundColor: blue
+sends:
+  - id: partner-onboarding-PartnerApplicationSubmitted
+    version: 1.0.0
+    to:
+      - id: partnerApplicationEvents
+        version: 1.0.0
+  - id: partner-onboarding-PartnerApplicationReviewStarted
+    version: 1.0.0
+    to:
+      - id: partnerApplicationEvents
+        version: 1.0.0
+  - id: partner-onboarding-PartnerApplicationApproved
+    version: 1.0.0
+    to:
+      - id: partnerApplicationEvents
+        version: 1.0.0
+  - id: partner-onboarding-PartnerApplicationRejected
+    version: 1.0.0
+    to:
+      - id: partnerApplicationEvents
+        version: 1.0.0
+  - id: partner-onboarding-PartnerApplicationWithdrawn
+    version: 1.0.0
+    to:
+      - id: partnerApplicationEvents
+        version: 1.0.0
+receives:
+  - id: partner-onboarding-api-submitApplication
+    version: 0.1.0
+  - id: partner-onboarding-api-listApplications
+    version: 0.1.0
+  - id: partner-onboarding-api-getApplication
+    version: 0.1.0
+  - id: partner-onboarding-api-startApplicationReview
+    version: 0.1.0
+  - id: partner-onboarding-api-approveApplication
+    version: 0.1.0
+  - id: partner-onboarding-api-rejectApplication
+    version: 0.1.0
+  - id: partner-onboarding-api-withdrawApplication
+    version: 0.1.0
+schemaPath: asyncapi.yaml
+specifications:
+  - type: asyncapi
+    path: asyncapi.yaml
+    name: Partner Onboarding Events
+  - type: openapi
+    path: openapi.yaml
+    name: Partner Onboarding API
+owners:
+  - claudioed
+---
+## Purpose
+The step before an account exists: a company applies to work with the network as a seller, a vendor or both, and a network partner manager reviews the application and approves or rejects it. It creates no account and calls no neighbour: it publishes what was decided, and seller-inbound and vendor-connectivity create their own accounts from the approval.
+
+| | |
+|---|---|
+| Bounded context | `partner-onboarding` |
+| Domain | Retail Network (`retail-network`) |
+| DDD classification | Supporting |
+| Tier | Retail Network, partner tier |
+| Publishes (Kafka) | `retailnetwork.partner-onboarding.events` |
+| Consumes (Kafka) | nothing: this context is a pure publisher |
+| CloudEvents type prefix | `com.retailnetwork.partner.partner-onboarding.` |
+| Event source | `/retailnetwork/partner-onboarding` |
+| Repository | [IQVO/partner-onboarding](https://github.com/IQVO/partner-onboarding) |
+| REST API | `openapi.yaml` (see [REST API](#rest-api)) |
+
+Every message is a CloudEvents 1.0 structured-mode JSON document (`application/cloudevents+json`).
+`<ctx>.events` topics carry the integration contract; `<ctx>.analytics` topics carry projector input for the
+context's own reports and are never consumed by another context.
+
+## Event contract
+
+
+Events of the **partner-onboarding** bounded context (ADR 0001, ADR 0003).
+
+Five integration events on `retailnetwork.partner-onboarding.events` through a **transactional outbox**: the aggregate row and its encoded events are written in one database transaction and a relay drains them to Kafka, at least once. The CloudEvents `id` is stored with the outbox row. Nothing is consumed and there is no analytics stream. No event carries contact data.
+
+**Envelope.** CloudEvents 1.0, structured content mode, Kafka header `content-type: application/cloudevents+json; charset=UTF-8`, `source` `/retailnetwork/partner-onboarding`, `subject` and Kafka key = the applicationId, `dataschema` `urn:retailnetwork:partner-onboarding:events:<EventName>:v1`. A breaking payload change is a new `.v2` type. Dispatch on the full `type`, ignore unknown types, dedupe on `id`. Consumers act on `PartnerApplicationApproved` only.
+
+## REST API
+The context's synchronous surface: the OLTP REST API (`openapi.yaml`) and, where the context has one, the
+separate read-only reports API (`openapi-reports.yaml`) served by its `*-reports` binary from an isolated
+analytical database. Endpoints are unauthenticated fleet-wide. Every operation is one of this service's queries,
+id'd `<context>-api-<operationId>`.
+
+
+
+REST contract of the partner-onboarding bounded context of the retail network. A seller or vendor applies, a manager reviews, and only an approval creates the partner downstream (through the PartnerApplicationApproved event). Lifecycle: SUBMITTED -> UNDER_REVIEW -> APPROVED or REJECTED; WITHDRAWN from SUBMITTED or UNDER_REVIEW. A command already in effect answers 200 with the unchanged application. At most one application per partnerId is SUBMITTED, UNDER_REVIEW or APPROVED. Errors are RFC 9457 problem details (application/problem+json) whose type is /problems/&lt;slug>. Every POST takes an Idempotency-Key header (24 hours). Contact data is fictional study data: it is in no event, no log and no list row. Gateway prefix: /api/partner-onboarding. No authentication.
+
+## Architecture diagram
+<NodeGraph />
